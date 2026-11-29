@@ -13,3 +13,4 @@ label{display:block;font-weight:650;font-size:13px;margin:0 0 8px}textarea,input
 
 #manageSellersBtn{margin-top:10px}.seller-days{border:1px solid var(--line);border-radius:10px;margin:0;padding:10px}#sellerDays{display:flex;flex-wrap:wrap;gap:10px}#sellerDays label{display:flex;align-items:center;gap:5px;margin:0}#sellerDays input{width:20px;height:20px;min-height:0;margin:0;accent-color:#8a6de1}#sellerForm{margin-top:18px}#sellerRows strong{overflow-wrap:anywhere}
 .phone-link{color:#d6caff;text-decoration:underline;text-underline-offset:3px}.driver-card label{margin-top:14px}.driver-card .driver-phone-status{margin:-8px 0 4px}.driver-link{min-height:46px;width:100%}
+.driver-link.is-disabled{background:#5c5d69;color:#d4d4dc;cursor:not-allowed;opacity:.75}

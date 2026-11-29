@@ -119,23 +119,25 @@ function driverMessage(row,template){
 function updateDriverLink(card){
   const phone=card.dataset.phone||'',message=card.querySelector('.driver-message').value;
   const link=card.querySelector('.driver-link');
-  link.classList.toggle('hidden',!phone||!message.trim());
+  link.classList.toggle('is-disabled',!phone||!message.trim());
+  link.setAttribute('aria-disabled',String(!phone||!message.trim()));
   if(phone&&message.trim())link.href=`https://wa.me/${phone.replace(/\D/g,'')}?text=${encodeURIComponent(message)}`;
   else link.removeAttribute('href');
 }
 function renderDriverRows(){
   $('driverRows').innerHTML=driverRows.map((r,i)=>{
     if(r.error)return `<div class="row"><strong>${esc(r.entrada||'Pedido')}</strong><p class="error">${esc(r.error)}</p></div>`;
-    return `<div class="row driver-card" data-index="${i}" data-phone="${esc(r.whatsapp_phone||'')}"><strong>${esc(r.guia||r.entrada||'Pedido')}</strong><div class="row-detail">Chofer: ${esc(r.distribuidor_nombre||r.distribuidor_raw||'Sin asignar')} ${r.distribuidor_dni?'· DNI '+esc(r.distribuidor_dni):''}</div><label for="driver-phone-${i}">Teléfono del chofer</label><input id="driver-phone-${i}" class="driver-phone" type="tel" value="${esc(r.distribuidor_telefono||'')}" placeholder="Código de área y celular"><p class="driver-phone-status muted small" role="status">${r.whatsapp_phone?'Número listo.':'Completá o corregí el número para abrir WhatsApp.'}</p><label for="driver-message-${i}">Mensaje editable</label><textarea id="driver-message-${i}" class="driver-message">${esc(driverMessage(r,$('driverTemplate').value))}</textarea><a class="link-btn driver-link" target="_blank" rel="noopener">Abrir en WhatsApp</a></div>`;
+    return `<div class="row driver-card" data-index="${i}" data-phone="${esc(r.whatsapp_phone||'')}"><strong>${esc(r.guia||r.entrada||'Pedido')}</strong><div class="row-detail">Chofer: ${esc(r.distribuidor_nombre||r.distribuidor_raw||'Sin asignar')} ${r.distribuidor_dni?'· DNI '+esc(r.distribuidor_dni):''}</div><label for="driver-phone-${i}">Teléfono del chofer</label><input id="driver-phone-${i}" class="driver-phone" type="tel" value="${esc(r.distribuidor_telefono||'')}" placeholder="Código de área y celular"><p class="driver-phone-status muted small" role="status">${r.whatsapp_phone?(r.whatsapp_assumed_mobile?'Interpretado como celular con +54 9. Revisá el número.':'Número listo.'):'Completá o corregí el número para abrir WhatsApp.'}</p><label for="driver-message-${i}">Mensaje editable</label><textarea id="driver-message-${i}" class="driver-message">${esc(driverMessage(r,$('driverTemplate').value))}</textarea><a class="link-btn driver-link" target="_blank" rel="noopener">Abrir en WhatsApp</a></div>`;
   }).join('');
   $('driverRows').querySelectorAll('.driver-card').forEach(card=>{
     updateDriverLink(card);
+    card.querySelector('.driver-link').addEventListener('click',event=>{if(event.currentTarget.getAttribute('aria-disabled')==='true'){event.preventDefault();toast('Revisá el teléfono y el mensaje para abrir WhatsApp.')}});
     card.querySelector('.driver-message').addEventListener('input',()=>updateDriverLink(card));
     const input=card.querySelector('.driver-phone'),status=card.querySelector('.driver-phone-status');let timer,revision=0;
     input.addEventListener('input',()=>{
       const current=++revision;card.dataset.phone='';updateDriverLink(card);clearTimeout(timer);
       status.textContent='Revisando el número…';
-      timer=setTimeout(async()=>{try{const data=await api('/api/driver-phone',{method:'POST',body:JSON.stringify({phone:input.value})});if(current!==revision)return;card.dataset.phone=data.phone;status.textContent='Número listo.'}catch(err){if(current!==revision)return;status.textContent=err.message}updateDriverLink(card)},350);
+      timer=setTimeout(async()=>{try{const data=await api('/api/driver-phone',{method:'POST',body:JSON.stringify({phone:input.value})});if(current!==revision)return;card.dataset.phone=data.phone;status.textContent=data.assumed_mobile?'Interpretado como celular con +54 9. Revisá el número.':'Número listo.'}catch(err){if(current!==revision)return;status.textContent=err.message}updateDriverLink(card)},350);
     });
   });
 }

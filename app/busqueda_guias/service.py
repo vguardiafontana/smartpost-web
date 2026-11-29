@@ -151,6 +151,30 @@ def _read_distributor_excel_index(path: Path, logger) -> dict[str, dict[str, str
         pythoncom.CoUninitialize()
 
 
+def _read_distributor_xls_bytes(body: bytes, logger) -> dict[str, dict[str, str]]:
+    """Lee el mismo padrón de escritorio en Render, sin depender de Excel."""
+    import xlrd
+    workbook = xlrd.open_workbook(file_contents=body)
+    try:
+        sheet = workbook.sheet_by_index(0)
+        if not sheet.nrows:
+            return {}
+        headers = sheet.row_values(0)
+        index = {}
+        for i in range(1, sheet.nrows):
+            item = _distributor_from_excel_values(headers, sheet.row_values(i))
+            dni = re.sub(r'\D', '', item.get('dni', ''))
+            if not dni:
+                continue
+            if dni in index:
+                item['ambiguous'] = '1'
+            index[dni] = item
+        logger.info('[BUSQUEDA] Excel de distribuidores cargado: %s registros.', len(index))
+        return index
+    finally:
+        workbook.release_resources()
+
+
 async def _download_distributor_excel_index(page, context, settings: dict, logger) -> dict[str, dict[str, str]]:
     """Descarga una sola vez el Excel completo de distribuidores y arma un índice por DNI.
 
@@ -159,10 +183,6 @@ async def _download_distributor_excel_index(page, context, settings: dict, logge
     ``#expor-excel`` de la grilla, por lo que primero reproducimos ese click real con
     Playwright. Como respaldo probamos POST autenticado al mismo endpoint.
     """
-    # This XLS reader uses Excel COM. Render/Linux uses the existing ficha/API
-    # fallback directly instead of downloading a file it cannot read.
-    if sys.platform != "win32":
-        return {}
     base = settings["base_url"].rstrip("/")
     list_url = base + "/distribuidores/lista-distribuidores"
     path = str(settings.get("distributor_excel_path") or "/distribuidores/excelDistribuidores")
@@ -173,6 +193,8 @@ async def _download_distributor_excel_index(page, context, settings: dict, logge
         nonlocal tmp_path
         if not body or not body.startswith(bytes.fromhex("D0CF11E0A1B11AE1")):
             return {}
+        if sys.platform != 'win32':
+            return _read_distributor_xls_bytes(body, logger)
         fd, name = tempfile.mkstemp(prefix="smartpost_distribuidores_", suffix=".xls")
         import os
         os.close(fd)
@@ -1080,12 +1102,14 @@ async def search_shipments(cfg: dict, identifiers: list[str], logger) -> list[di
                             "name": direct_dist.get("name") or distributor_ref.get("name") or parsed_name,
                             "phone": direct_dist.get("phone", ""),
                         }
-                    elif excel_dist:
+                    elif excel_dist and not excel_dist.get('ambiguous'):
                         dist = {
                             "dni": excel_dist.get("dni", parsed_dni),
                             "name": excel_dist.get("name", parsed_name),
                             "phone": excel_dist.get("phone", ""),
                         }
+                    elif excel_dist.get('ambiguous'):
+                        dist = {'dni': parsed_dni, 'name': parsed_name, 'phone': ''}
                     else:
                         cache_key = dist_raw or details.get("distribuidor_id", "") or ""
                         if cache_key not in distributor_cache:

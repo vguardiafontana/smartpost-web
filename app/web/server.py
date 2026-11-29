@@ -291,12 +291,13 @@ def create_app(
             raise HTTPException(status_code=400, detail="Máximo 250 identificadores por búsqueda.")
         rows = await asyncio.to_thread(search_runner, identifiers)
         rows = [dict(r) for r in rows]
-        from app.mensajes_choferes.service import normalize_phone
+        from app.web.driver_phone import whatsapp_phone
         for row in rows:
             try:
-                row["whatsapp_phone"] = normalize_phone(row.get("distribuidor_telefono") or "")
+                row["whatsapp_phone"], row["whatsapp_assumed_mobile"] = whatsapp_phone(row.get("distribuidor_telefono") or "")
             except ValueError:
                 row["whatsapp_phone"] = ""
+                row["whatsapp_assumed_mobile"] = False
         found = sum(1 for r in rows if not r.get("error"))
         return {
             "count": len(identifiers),
@@ -306,11 +307,12 @@ def create_app(
         }
 
     @app.post("/api/driver-phone")
-    async def driver_phone(body: DriverPhoneBody, smartpost_session: str | None = Cookie(default=None, alias=COOKIE_NAME)) -> dict[str, str]:
+    async def driver_phone(body: DriverPhoneBody, smartpost_session: str | None = Cookie(default=None, alias=COOKIE_NAME)) -> dict[str, Any]:
         require_auth(smartpost_session)
-        from app.mensajes_choferes.service import normalize_phone
+        from app.web.driver_phone import whatsapp_phone
         try:
-            return {"phone": normalize_phone(body.phone)}
+            phone, assumed = whatsapp_phone(body.phone)
+            return {"phone": phone, "assumed_mobile": assumed}
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

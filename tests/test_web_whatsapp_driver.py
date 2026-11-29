@@ -24,14 +24,19 @@ def test_driver_phone_validation_and_search_use_driver_not_recipient():
                      manager=Manager(), search_runner=lambda ids: [
                          {'guia': ids[0], 'telefono': '011 15 9999 9999',
                           'distribuidor_telefono': '011 15 2345 6789'},
-                         {'guia': '2', 'distribuidor_telefono': '123'}])
+                         {'guia': '2', 'distribuidor_telefono': '123'},
+                         {'guia': '3', 'distribuidor_telefono': '1123456789'}])
     with TestClient(app, base_url='https://testserver') as client:
         assert client.post('/api/driver-phone', json={'phone': '011 15 2345 6789'}).status_code == 401
         assert client.post('/api/auth/login', json={'pin': '246810'}).status_code == 200
         rows = client.post('/api/search-guides', json={'text': '12345'}).json()['rows']
         assert rows[0]['whatsapp_phone'] == '+5491123456789'
         assert rows[1]['whatsapp_phone'] == ''
+        assert rows[2]['whatsapp_phone'] == '+5491123456789'
+        assert rows[2]['whatsapp_assumed_mobile'] is True
         assert client.post('/api/driver-phone', json={'phone': '+54 9 11 2345-6789'}).json()['phone'] == '+5491123456789'
+        local = client.post('/api/driver-phone', json={'phone': '1123456789'}).json()
+        assert local == {'phone': '+5491123456789', 'assumed_mobile': True}
         assert client.post('/api/driver-phone', json={'phone': '123'}).status_code == 400
 
 
@@ -87,4 +92,9 @@ def test_mobile_links_and_editable_message_without_opening_whatsapp():
         page.locator('.driver-phone').fill('011 15 3456 7890')
         page.wait_for_function("document.querySelector('.driver-link').getAttribute('href')?.includes('5491134567890')")
         assert 'Texto%20editado' in page.locator('.driver-link').get_attribute('href')
+        page.locator('.driver-phone').fill('123')
+        assert page.locator('.driver-link').get_attribute('aria-disabled') == 'true'
+        assert page.locator('.driver-link').is_visible()
+        page.locator('.driver-phone').fill('011 15 3456 7890')
+        page.wait_for_function("document.querySelector('.driver-link').getAttribute('aria-disabled') === 'false'")
         browser.close()
