@@ -381,6 +381,8 @@ class DenunciasPage(QWidget):
                 "PDF de prueba generado",
                 f"La denuncia se finalizó y el PDF quedó descargado en tu PC:\n\n{pdf}\n\nNo se envió nada por WhatsApp.",
             )
+        elif any(item.get("status") not in {"sent", "already_sent", "preview_only"} for item in summary.get("whatsapp", [])):
+            QMessageBox.warning(self, "Envío sin confirmar", "Revisá los chats antes de volver a enviar el PDF. La denuncia ya fue guardada.")
         else:
             QMessageBox.information(
                 self,

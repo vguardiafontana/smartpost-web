@@ -76,6 +76,7 @@ $env:SMARTPOST_TEST_BROWSER = (& $Python -c "from playwright.sync_api import syn
 # interfere with other modules or corrupt the exit status of the full suite.
 $QtTests = @(
     "tests/test_date_defaults.py",
+    "tests/test_mensajes_choferes.py",
     "tests/test_denuncias_buttons_v301.py",
     "tests/test_desktop_report_sellers.py",
     "tests/test_installer_release.py",

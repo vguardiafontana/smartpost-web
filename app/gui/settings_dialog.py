@@ -38,6 +38,9 @@ class SettingsDialog(QDialog):
         wa = QWidget(); wa_form = QFormLayout(wa)
         self.message = QLineEdit(self.cfg.get("whatsapp", {}).get("attachment_caption", "Buenas noches, adjunto el reporte del día {date}."))
         wa_form.addRow("Mensaje:", self.message)
+        self.wa_headless = QCheckBox("Enviar en segundo plano")
+        self.wa_headless.setChecked(bool(self.cfg.get("whatsapp", {}).get("headless", False)))
+        wa_form.addRow(self.wa_headless)
         hint = QLabel("Usá {date} donde deba aparecer la fecha seleccionada, por ejemplo 18/09.")
         hint.setWordWrap(True); wa_form.addRow(hint)
         tabs.addTab(wa, "WhatsApp")
@@ -244,6 +247,7 @@ class SettingsDialog(QDialog):
         }
 
         self.cfg["whatsapp"]["attachment_caption"] = message
+        self.cfg["whatsapp"]["headless"] = self.wa_headless.isChecked()
         self.cfg["visitas"] = {
             **(self.cfg.get("visitas") or {}),
             "enabled": self.visits_enabled.isChecked(),

@@ -38,7 +38,8 @@ def run_self_test(report_path: str) -> int:
             assert window.archive_toggle_btn.text() == 'Archivar / desarchivar'
             assert window.cambio_estado_v2_page.date_edit.calendarPopup()
             assert not hasattr(window, 'cambio_estado_page')
-            assert window.stack.count() == 6
+            assert window.stack.count() == 7
+            assert window.mensajes_choferes_page.templates.count() == 2
             assert window.sellers_btn.text() == 'Administrar sellers'
             from app.gui.report_sellers_dialog import ReportSellersDialog
             sellers_dialog = ReportSellersDialog(window)

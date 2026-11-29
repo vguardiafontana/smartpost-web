@@ -90,6 +90,7 @@ busqueda_guias:
   distributor_excel_path: /distribuidores/excelDistribuidores
 whatsapp:
   browser: chromium
+  headless: false
   auto_send: true
   company_chat_list: Smart Post
   attachment_caption: Buenas noches, adjunto el reporte del día {date}.

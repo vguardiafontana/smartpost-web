@@ -13,6 +13,7 @@ from app.core.config import resolve_path, seller_map
 from app.core.models import RunContext
 from app.core.state import StateDB
 from app.core.utils import sha256_file
+from app.delivery.gateway import profile_session, enviar_archivo
 
 def _title_locator(root, title: str):
     # Keep Unicode/emoji literal; only escape characters significant inside a
@@ -420,6 +421,10 @@ async def send_one(
     if state.already_sent(report_hash, group):
         return {"status": "already_sent", "seller": seller, "group": group, "file": path.name}
 
+    if state.pending_confirmation(report_hash, group):
+        return {"status": "unconfirmed", "seller": seller, "group": group, "file": path.name,
+                "reason": "Revisá el chat: no se pudo confirmar un envío anterior."}
+
     await open_exact_group(page, group, settings)
     await attach_document(page, path, settings)
     template = (
@@ -451,16 +456,24 @@ async def send_one(
     if not header_matches and await header_root.get_by_text(group, exact=True).count() < 1:
         raise RuntimeError(f"El grupo dejó de coincidir exactamente con '{group}' justo antes de enviar.")
 
-    await click_send(page)
+    # Persist the intent before clicking. A crash from this point requires review,
+    # even if it happened before WhatsApp accepted the click.
+    outgoing = page.locator(".message-out").filter(has_text=path.name)
+    before = await outgoing.count()
+    state.begin_confirmation(report_hash, group, seller)
     try:
-        target = caption_target if caption_target is not None else page.get_by_text(path.name, exact=True).first
-        await target.wait_for(
-            state="hidden",
-            timeout=int(_wa_perf(settings, "send_commit_timeout_ms", 4500)),
-        )
-    except Exception:
-        await page.wait_for_timeout(int(_wa_perf(settings, "post_send_fallback_ms", 500)))
-    state.mark_sent(report_hash, group, seller, run.date_ddmmyyyy)
+        await click_send(page)
+        deadline = time.monotonic() + int(_wa_perf(settings, "send_commit_timeout_ms", 4500)) / 1000
+        while time.monotonic() < deadline:
+            if await outgoing.count() > before and await outgoing.last.is_visible():
+                state.confirm_delivery(report_hash, group, seller, run.date_ddmmyyyy)
+                break
+            await asyncio.sleep(0.2)
+        else:
+            raise TimeoutError("WhatsApp no mostró el mensaje enviado.")
+    except Exception as exc:
+        return {"status": "unconfirmed", "seller": seller, "group": group, "file": path.name,
+                "reason": "Revisá el chat antes de volver a enviar. " + str(exc)}
     result = {"status": "sent", "seller": seller, "group": group, "file": path.name, "message": message}
     if bool(_wa_perf(settings, "screenshot_sent", False)):
         shot = screenshots / f"ENVIADO_{_safe_filename_component(seller)}_{datetime.now().strftime('%H%M%S')}.png"
@@ -504,11 +517,7 @@ async def send_reports(
     results_by_seller: dict[str, dict] = {}
     pending: list[tuple[str, Path, str]] = []
 
-    async with async_playwright() as p:
-        browser_type = getattr(p, wa_cfg.get("browser", "chromium"))
-        context = await browser_type.launch_persistent_context(
-            user_data_dir=str(profile), headless=False, viewport={"width": 1365, "height": 900}
-        )
+    async with profile_session(cfg, visible=not bool(wa_cfg.get("headless", False))) as context:
         try:
             page = context.pages[0] if context.pages else await context.new_page()
             await wait_until_logged_in(page)
@@ -519,7 +528,7 @@ async def send_reports(
                 path = Path(path)
                 group = str(sellers[seller]["whatsapp_group"]).strip()
                 try:
-                    res = await send_one(page, path, seller, group, auto_send, screenshots, settings, state, run)
+                    res = await enviar_archivo(page, path, seller, group, auto_send, screenshots, settings, state, run)
                     results_by_seller[seller] = res
                     logger.info("[WHATSAPP] %-28s -> %s (%s)", seller, group, res["status"])
                 except Exception as exc:
@@ -540,7 +549,7 @@ async def send_reports(
                 for seller, path, group in pending:
                     try:
                         await _clear_chat_search(page)
-                        res = await send_one(page, path, seller, group, auto_send, screenshots, settings, state, run)
+                        res = await enviar_archivo(page, path, seller, group, auto_send, screenshots, settings, state, run)
                         res["retried"] = True
                         results_by_seller[seller] = res
                         logger.info("[WHATSAPP] REINTENTO OK %-20s -> %s (%s)", seller, group, res["status"])
@@ -565,7 +574,7 @@ async def send_reports(
             visits_result = None
             if visits_path is not None:
                 try:
-                    res = await send_one(
+                    res = await enviar_archivo(
                         page,
                         Path(visits_path),
                         "VISITAS",
@@ -591,7 +600,7 @@ async def send_reports(
                     try:
                         await _clear_chat_search(page)
                         await page.wait_for_timeout(max(500, int(_wa_perf(settings, "pending_retry_pause_ms", 1800))))
-                        res = await send_one(
+                        res = await enviar_archivo(
                             page, Path(visits_path), "VISITAS", visits_group, auto_send,
                             screenshots, settings, state, run,
                             message_template=str(visits_cfg.get("whatsapp_message", "")),
@@ -607,7 +616,7 @@ async def send_reports(
             if en_ruta_path is not None:
                 for attempt in (1, 2):
                     try:
-                        route_result = await send_one(page, Path(en_ruta_path), "SAMEDAY EN RUTA", visits_group,
+                        route_result = await enviar_archivo(page, Path(en_ruta_path), "SAMEDAY EN RUTA", visits_group,
                                                       auto_send, screenshots, settings, state, run,
                                                       message_template=str(visits_cfg.get("whatsapp_message", "")))
                         if auto_send and route_result.get("status") == "sent":
@@ -634,7 +643,7 @@ async def send_reports(
             logger.info("[WHATSAPP] Resumen final: %d correctos | %d pendientes/error.", sent_n, fail_n)
             return results
         finally:
-            await context.close()
+            pass
 
 
 async def login_only_gui(cfg: dict, timeout_ms: int = 300000) -> None:
@@ -645,13 +654,6 @@ async def login_only_gui(cfg: dict, timeout_ms: int = 300000) -> None:
     """
     profile = resolve_path(cfg, "whatsapp_profile")
     profile.mkdir(parents=True, exist_ok=True)
-    async with async_playwright() as p:
-        context = await p.chromium.launch_persistent_context(
-            str(profile), headless=False, viewport={"width": 1365, "height": 900}
-        )
-        try:
-            page = context.pages[0] if context.pages else await context.new_page()
-            await page.goto("https://web.whatsapp.com/", wait_until="domcontentloaded")
-            await wait_until_logged_in(page, timeout_ms=timeout_ms)
-        finally:
-            await context.close()
+    async with profile_session(cfg, visible=True) as context:
+        page = context.pages[0] if context.pages else await context.new_page()
+        await wait_until_logged_in(page, timeout_ms=timeout_ms)

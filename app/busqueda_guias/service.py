@@ -1085,6 +1085,9 @@ async def search_shipments(cfg: dict, identifiers: list[str], logger) -> list[di
                     details["distribuidor_dni"] = dist.get("dni", "") or parsed_dni
                     details["distribuidor_nombre"] = dist.get("name", "") or distributor_ref.get("name", "") or parsed_name
                     details["distribuidor_telefono"] = dist.get("phone", "")
+                    details["telefono_fuente"] = ("ficha del distribuidor" if direct_dist.get("phone") else
+                                                     "padrón por DNI" if excel_dist else "búsqueda de distribuidores")
+                    details["chofer_verificado"] = bool(direct_dist.get("phone") and distributor_ref.get("id"))
                     details["show_url"] = settings["base_url"].rstrip("/") + f"/guias/editar-guia-v2/show/{guide}"
                     out.append(details)
                 except Exception as exc:

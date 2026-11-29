@@ -8,6 +8,7 @@ from playwright.async_api import Locator, Page, async_playwright
 
 from app.core.config import resolve_path
 from app.delivery.whatsapp import wait_until_logged_in
+from app.delivery.gateway import profile_session
 
 
 _ARCHIVED_RE = re.compile(r"^(Archivados|Archived)(?:\s*\(?\d+\)?)?$", re.I)
@@ -894,25 +895,16 @@ async def toggle_company_chats(cfg: dict, logger, mode="auto") -> dict:
     profile = resolve_path(cfg, "whatsapp_profile")
     profile.mkdir(parents=True, exist_ok=True)
 
-    async with async_playwright() as p:
-        browser_type = getattr(p, str(wa_cfg.get("browser") or "chromium"))
-        last_exc = None
-        decision = {}
-        for attempt in (1, 2):
-            context = await browser_type.launch_persistent_context(
-                user_data_dir=str(profile), headless=False, viewport={"width": 1365, "height": 900}
-            )
+    last_exc = None
+    decision = {}
+    for attempt in (1, 2):
+        async with profile_session(cfg, visible=True) as context:
             try:
                 if attempt == 2:
-                    logger.warning("[WHATSAPP CHATS] WhatsApp cerró la pestaña/contexto. Reabriendo sesión y reintentando una vez…")
+                    logger.warning("[WHATSAPP CHATS] Reabriendo sesión y reintentando una vez…")
                 return await _toggle_once(context, cfg, logger, mode=mode, decision=decision)
             except Exception as exc:
                 last_exc = exc
                 if not _is_target_closed_error(exc) or attempt == 2:
                     raise
-            finally:
-                try:
-                    await context.close()
-                except Exception:
-                    pass
-        raise last_exc  # pragma: no cover
+    raise last_exc

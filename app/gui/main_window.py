@@ -25,6 +25,7 @@ from app.gui.denuncias_page import DenunciasPage
 from app.gui.cambio_estado_v2_page import CambioEstadoV2Page
 from app.gui.busqueda_guias_page import BusquedaGuiasPage
 from app.gui.visitas_fotos_page import VisitasFotosPage
+from app.gui.mensajes_choferes_page import DriverMessagesPage
 
 
 class MainWindow(QMainWindow):
@@ -69,7 +70,7 @@ class MainWindow(QMainWindow):
         self.nav_buttons = {}
         for key, text in (("home_page", "Inicio"), ("cambio_estado_v2_page", "Cambio de estado v2"), ("reports_page", "Reportes y Visitas"),
                           ("denuncias_page", "Denuncias"), ("busqueda_guias_page", "Búsqueda de guías"),
-                          ("visitas_fotos_page", "Visitas sin foto")):
+                          ("visitas_fotos_page", "Visitas sin foto"), ("mensajes_choferes_page", "Mensajes a choferes")):
             button = QPushButton(text); button.setObjectName("navButton"); button.setCheckable(True)
             button.clicked.connect(lambda checked=False, key=key: self._navigate(key))
             self.nav_buttons[key] = button; side.addWidget(button)
@@ -99,6 +100,9 @@ class MainWindow(QMainWindow):
         self.visitas_fotos_page = VisitasFotosPage()
         self.visitas_fotos_page.back_requested.connect(lambda: self.stack.setCurrentWidget(self.home_page))
         self.stack.addWidget(self.visitas_fotos_page)
+        self.mensajes_choferes_page = DriverMessagesPage()
+        self.mensajes_choferes_page.back_requested.connect(lambda: self.stack.setCurrentWidget(self.home_page))
+        self.stack.addWidget(self.mensajes_choferes_page)
         self.stack.currentChanged.connect(self._sync_navigation)
         self._sync_navigation()
         self.statusBar().showMessage("Listo")
@@ -134,6 +138,7 @@ class MainWindow(QMainWindow):
             ("03", "Denuncias", "Prepará denuncias, abrí la carpeta de PDF y copiá los mensajes de la última denuncia.", "denuncias_page"),
             ("04", "Búsqueda de guías", "Encontrá envíos por guía, remito o guía agente y consultá sus datos.", "busqueda_guias_page"),
             ("05", "Visitas sin foto", "Detectá fotos pendientes según la cantidad de visitas de cada envío.", "visitas_fotos_page"),
+            ("06", "Mensajes a choferes", "Prepará mensajes por pedido y revisalos antes de enviar.", "mensajes_choferes_page"),
         )
         for index, (number, title, body, target) in enumerate(modules):
             card = self._module_card(title, body, "Abrir módulo", number)

@@ -1,3 +1,8 @@
+SmartPost Desktop — mensajes a choferes
+
+- Se incorpora la preparación de mensajes con plantillas editables, búsqueda de pedidos, agrupación por chofer y revisión antes de confirmar.
+- WhatsApp permite trabajar en segundo plano desde Configuración. Los envíos con resultado incierto quedan pendientes de revisión para evitar reintentos automáticos.
+
 SmartPost Desktop — navegador para Denuncias
 
 - Denuncias abre Google Chrome instalado con un perfil dedicado que conserva su sesión entre ejecuciones. Si Chrome no está instalado, usa el Chromium incluido.
