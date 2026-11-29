@@ -74,27 +74,36 @@ async def enviar_texto(page, phone: str, message: str, on_sending):
     import time
     from app.delivery.whatsapp import _first_visible
 
+    from urllib.parse import urlencode
     digits = re.sub(r'\D', '', phone)
-    await page.goto('https://web.whatsapp.com/send?phone=' + digits, wait_until='domcontentloaded')
-    header = page.locator('header').first
-    await header.wait_for(state='visible', timeout=30000)
-    header_text = await header.inner_text()
-    header_digits = re.sub(r'\D', '', header_text)
-    if digits not in header_digits:
-        return {'status': 'not_sent', 'reason': 'No se pudo confirmar el número en el encabezado del chat.'}
-    textbox = await _first_visible(page.locator('footer [contenteditable="true"][role="textbox"]'))
+    # WhatsApp Web's direct-chat URL is equivalent to wa.me, while remaining
+    # inside the controlled browser so Playwright can complete the send.
+    link = 'https://web.whatsapp.com/send?' + urlencode({'phone': digits, 'text': message})
+    await page.goto(link, wait_until='domcontentloaded')
+    from urllib.parse import urlparse, parse_qs
+    address = urlparse(page.url)
+    if address.hostname != 'web.whatsapp.com' or parse_qs(address.query).get('phone') != [digits]:
+        return {'status': 'not_sent', 'reason': 'WhatsApp no abrió el chat del número solicitado.'}
+    chat = page.locator('#main')
+    await chat.locator('header').first.wait_for(state='visible', timeout=30000)
+    textbox_locator = chat.locator('footer [contenteditable="true"][role="textbox"]')
+    await textbox_locator.first.wait_for(state='visible', timeout=30000)
+    textbox = await _first_visible(textbox_locator)
     if textbox is None:
         return {'status': 'not_sent', 'reason': 'No se pudo abrir un chat válido para este número.'}
     await textbox.fill(message)
-    outgoing = page.locator('.message-out').filter(has_text=message)
+    outgoing = page.locator('.message-out')
     count = await outgoing.count()
+    expected = ' '.join(message.split())
     on_sending()
     try:
         await textbox.press('Enter')
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             if await outgoing.count() > count and await outgoing.last.is_visible():
-                return {'status': 'sent', 'reason': ''}
+                actual = ' '.join((await outgoing.last.inner_text()).split())
+                if expected in actual:
+                    return {'status': 'sent', 'reason': ''}
             await asyncio.sleep(0.2)
     except Exception:
         pass

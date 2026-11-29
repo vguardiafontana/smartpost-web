@@ -20,6 +20,7 @@ datas = [
     (str(ROOT / "assets" / "smartpost.ico"), "assets"),
     (str(ROOT / "assets" / "fonts"), "assets/fonts"),
     (str(ROOT / "assets" / "icons"), "assets/icons"),
+    (str(ROOT / "extension-denuncias"), "extension-denuncias"),
     (str(ROOT / "config.default.yaml"), "."),
     (str(BROWSERS), "playwright-browsers"),
 ]

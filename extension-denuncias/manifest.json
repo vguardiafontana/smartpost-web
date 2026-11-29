@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "SmartPost - Denuncias",
+  "version": "0.1.0",
+  "description": "Completa los datos preparados en SmartPost en el formulario de denuncias.",
+  "permissions": ["clipboardRead", "storage", "activeTab", "alarms"],
+  "host_permissions": ["https://seguridad.gba.gob.ar/*", "http://127.0.0.1/*"],
+  "background": {"service_worker": "background.js"},
+  "action": {"default_title": "SmartPost Denuncias", "default_popup": "popup.html"},
+  "content_scripts": [{"matches": ["https://seguridad.gba.gob.ar/*"], "js": ["selectors.js", "content.js"]}]
+}

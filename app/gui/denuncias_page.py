@@ -1,16 +1,18 @@
 from __future__ import annotations
 
 import re
+import shutil
+import uuid
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QDate, QThread, Signal, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget,
     QTableWidgetItem, QHeaderView, QGroupBox, QFormLayout, QLineEdit,
-    QDateEdit, QComboBox, QTextEdit, QMessageBox, QCheckBox, QScrollArea, QSizePolicy
+    QDateEdit, QComboBox, QTextEdit, QMessageBox, QCheckBox, QScrollArea, QSizePolicy, QFileDialog
 )
 
 from app.gui.date_defaults import follow_business_date
@@ -34,6 +36,8 @@ class DenunciasPage(QWidget):
         self.submit_worker = None
         self.shipments: list[dict] = []
         self._latest_denuncia = None
+        self._extension_shipments = None
+        self._extension_transfer = None
         self._pending_submit: bool | None = None
         self._build_ui()
 
@@ -67,6 +71,11 @@ class DenunciasPage(QWidget):
         self.downloads_btn.clicked.connect(self._open_downloads)
         actions.addWidget(self.messages_btn); actions.addWidget(self.downloads_btn); actions.addStretch()
         root.addLayout(actions)
+
+        self.chrome_setup_btn = QPushButton('Configurar Chrome para denuncias')
+        self.chrome_setup_btn.setToolTip('Iniciá sesión una vez en el Chrome reservado para denuncias.')
+        self.chrome_setup_btn.clicked.connect(self._open_chrome_setup)
+        root.addWidget(self.chrome_setup_btn)
 
         hint = QLabel(
             "Pegá todos los números que tengas. Pueden ser N° de guía SmartPost, Remito o Guía Agente. "
@@ -149,6 +158,11 @@ class DenunciasPage(QWidget):
         nv.addWidget(self.narrative); root.addWidget(narrative_box)
 
         controls = QHBoxLayout()
+        self.extension_btn = QPushButton('Abrir en mi Brave')
+        self.extension_btn.setToolTip('Prepara los datos y abre la web oficial en tu Brave personal.')
+        self.extension_btn.clicked.connect(lambda: self._start_from_text('extension'))
+        self.import_pdf_btn = QPushButton('Registrar PDF descargado')
+        self.import_pdf_btn.clicked.connect(self._import_extension_pdf)
         self.dry_btn = QPushButton("Probar sin finalizar")
         self.pdf_test_btn = QPushButton("PRUEBA: GENERAR PDF")
         self.pdf_test_btn.setToolTip("Finaliza la denuncia y descarga el PDF, pero NO envía nada por WhatsApp.")
@@ -158,7 +172,7 @@ class DenunciasPage(QWidget):
         self.dry_btn.clicked.connect(lambda: self._start_from_text("dry"))
         self.pdf_test_btn.clicked.connect(lambda: self._start_from_text("pdf_only"))
         self.run_btn.clicked.connect(lambda: self._start_from_text("full"))
-        controls.addStretch(1); controls.addWidget(self.dry_btn); controls.addWidget(self.pdf_test_btn); controls.addWidget(self.run_btn)
+        controls.addWidget(self.extension_btn); controls.addWidget(self.import_pdf_btn); controls.addStretch(1); controls.addWidget(self.dry_btn); controls.addWidget(self.pdf_test_btn); controls.addWidget(self.run_btn)
         root.addLayout(controls)
 
         self.logs = QTextEdit(); self.logs.setReadOnly(True); self.logs.setMaximumHeight(120)
@@ -198,6 +212,20 @@ class DenunciasPage(QWidget):
     def _set_busy(self, busy: bool):
         self.run_btn.setEnabled(not busy); self.dry_btn.setEnabled(not busy); self.pdf_test_btn.setEnabled(not busy); self.lookup_btn.setEnabled(not busy)
         self.messages_btn.setEnabled(not busy)
+        self.chrome_setup_btn.setEnabled(not busy)
+        self.extension_btn.setEnabled(not busy); self.import_pdf_btn.setEnabled(not busy)
+
+    def _open_chrome_setup(self):
+        from app.denuncias.chrome_profile import open_chrome_setup
+        try:
+            open_chrome_setup(load_config())
+        except Exception as exc:
+            QMessageBox.warning(self, 'Configurar Chrome', str(exc))
+            return
+        QMessageBox.information(self, 'Configurar Chrome',
+            'En la ventana que se abrió, iniciá sesión con tu cuenta de Google. '
+            'Después cerrá esa ventana antes de empezar la denuncia. '
+            'La sesión quedará guardada para las próximas veces.')
 
     def _lookup(self):
         self._pending_submit = None
@@ -353,6 +381,27 @@ class DenunciasPage(QWidget):
         if self.random_narrative.isChecked():
             self._generate_narrative()
         narrative = self.narrative.toPlainText().strip()
+        if mode == 'extension':
+            from app.denuncias.chrome_profile import open_personal_brave
+            from app.denuncias.local_transfer import Transfer
+            payload = {'type': 'smartpost-denuncia', 'version': 1, 'driver': driver, 'incident': incident, 'narrative': narrative}
+            try:
+                if self._extension_transfer:
+                    self._extension_transfer.close()
+                self._extension_transfer = Transfer(payload)
+                open_personal_brave('https://seguridad.gba.gob.ar/#/robo-otros')
+                QGuiApplication.clipboard().setText(self._extension_transfer.clipboard)
+                self._extension_shipments = deepcopy(shipments)
+            except Exception as exc:
+                if self._extension_transfer:
+                    self._extension_transfer.close()
+                    self._extension_transfer = None
+                QMessageBox.warning(self, 'Abrir en Brave', f'No pude preparar la denuncia: {exc}')
+                return
+            QMessageBox.information(self, 'Denuncia preparada',
+                'Se copió una clave temporal, válida por 10 minutos. En Brave, aceptá los términos, resolvé el CAPTCHA y usá la extensión SmartPost para cargar los datos y completar cada pantalla. '
+                'Al terminar, descargá el PDF y volvé acá para registrarlo.')
+            return
         self._set_busy(True); self.logs.clear()
         self.submit_thread = QThread(self)
         self.submit_worker = DenunciasSubmitWorker(shipments, driver, incident, narrative, dry_run, send_whatsapp=send_whatsapp)
@@ -364,6 +413,34 @@ class DenunciasPage(QWidget):
         self.submit_thread.finished.connect(self.submit_worker.deleteLater)
         self.submit_thread.finished.connect(self.submit_thread.deleteLater)
         self.submit_thread.start()
+
+    def _import_extension_pdf(self):
+        if not self._extension_shipments:
+            QMessageBox.warning(self, 'Registrar PDF', 'Primero prepará una denuncia con “Abrir en mi Brave” en esta sesión.')
+            return
+        selected, _ = QFileDialog.getOpenFileName(self, 'Elegí el PDF descargado', '', 'Archivos PDF (*.pdf)')
+        if not selected:
+            return
+        references = ', '.join(str(s.get('guia') or s.get('query') or '') for s in self._extension_shipments)
+        if QMessageBox.question(self, 'Confirmar PDF', f'¿El archivo {Path(selected).name} corresponde a estos pedidos?\n\n{references}') != QMessageBox.Yes:
+            return
+        try:
+            from app.denuncias.history import save_history
+            source = Path(selected)
+            with source.open('rb') as src:
+                if src.read(5) != b'%PDF-':
+                    raise ValueError('El archivo elegido no parece ser un PDF válido.')
+            cfg = load_config(); folder = resolve_path(cfg, 'denuncias_output')
+            folder.mkdir(parents=True, exist_ok=True)
+            target = folder / (f'denuncia_{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:8]}.pdf')
+            with source.open('rb') as src, target.open('xb') as dst:
+                shutil.copyfileobj(src, dst)
+            entry = save_history(target, self._extension_shipments, cfg)
+            self._latest_denuncia = {'pdf': str(target), 'filename': target.name, **entry}
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, 'Registrar PDF', f'No pude guardar el PDF y sus mensajes: {exc}')
+            return
+        QMessageBox.information(self, 'PDF registrado', 'El PDF quedó en la carpeta de denuncias. Ya podés usar “Ver mensajes”.')
 
     def _submit_finished(self, ok: bool, summary, detail: str):
         self._set_busy(False)

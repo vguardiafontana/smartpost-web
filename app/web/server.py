@@ -60,6 +60,10 @@ class SearchGuidesBody(BaseModel):
     text: str = Field(default="", max_length=20000)
 
 
+class DriverPhoneBody(BaseModel):
+    phone: str = Field(default="", max_length=100)
+
+
 class SellerBody(BaseModel):
     original: str | None = None
     seller: str = Field(min_length=1, max_length=100)
@@ -287,6 +291,12 @@ def create_app(
             raise HTTPException(status_code=400, detail="Máximo 250 identificadores por búsqueda.")
         rows = await asyncio.to_thread(search_runner, identifiers)
         rows = [dict(r) for r in rows]
+        from app.mensajes_choferes.service import normalize_phone
+        for row in rows:
+            try:
+                row["whatsapp_phone"] = normalize_phone(row.get("distribuidor_telefono") or "")
+            except ValueError:
+                row["whatsapp_phone"] = ""
         found = sum(1 for r in rows if not r.get("error"))
         return {
             "count": len(identifiers),
@@ -294,6 +304,15 @@ def create_app(
             "errors": len(rows) - found,
             "rows": rows,
         }
+
+    @app.post("/api/driver-phone")
+    async def driver_phone(body: DriverPhoneBody, smartpost_session: str | None = Cookie(default=None, alias=COOKIE_NAME)) -> dict[str, str]:
+        require_auth(smartpost_session)
+        from app.mensajes_choferes.service import normalize_phone
+        try:
+            return {"phone": normalize_phone(body.phone)}
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/preview")
     async def preview(body: PreviewBody, smartpost_session: str | None = Cookie(default=None, alias=COOKIE_NAME)) -> dict[str, Any]:

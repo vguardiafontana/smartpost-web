@@ -3,9 +3,12 @@ from __future__ import annotations
 import os
 import subprocess
 import html
+import asyncio
+import queue
+import threading
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal, QThread, QUrl
+from PySide6.QtCore import QObject, Qt, Signal, QThread, QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTextEdit,
@@ -15,6 +18,52 @@ from PySide6.QtWidgets import (
 from app.cambio_estado.service import extract_identifiers
 from app.gui.error_dialog import ErrorDialog
 from app.gui.workers import BusquedaGuiasWorker
+from app.mensajes_choferes.service import normalize_phone
+
+
+class ChatWindowSignals(QObject):
+    error = Signal(str)
+    closed = Signal()
+
+
+class ChatWindow:
+    """Mantiene el perfil abierto y acepta otros chats hasta cerrar la ventana."""
+
+    def __init__(self):
+        self.signals = ChatWindowSignals()
+        self.pending = queue.Queue()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def open(self, phone):
+        self.pending.put(phone)
+        if not self.thread.is_alive() and self.thread.ident is None:
+            self.thread.start()
+
+    def _run(self):
+        try:
+            asyncio.run(self._browse())
+        except Exception as exc:
+            self.signals.error.emit(str(exc) or 'No se pudo abrir WhatsApp Web.')
+        finally:
+            self.signals.closed.emit()
+
+    async def _browse(self):
+        from app.core.config import load_config
+        from app.delivery.gateway import profile_session
+        from app.delivery.whatsapp import wait_until_logged_in
+
+        async with profile_session(load_config(), visible=True) as context:
+            page = context.pages[0] if context.pages else await context.new_page()
+            await wait_until_logged_in(page)
+            while not page.is_closed():
+                try:
+                    phone = self.pending.get_nowait()
+                except queue.Empty:
+                    await asyncio.sleep(0.2)
+                    continue
+                digits = ''.join(ch for ch in phone if ch.isdigit())
+                await page.goto(f'https://web.whatsapp.com/send?phone={digits}',
+                                wait_until='domcontentloaded')
 
 
 class CopyableTableWidget(QTableWidget):
@@ -58,7 +107,7 @@ class BusquedaGuiasPage(QWidget):
         ("estado", "Estado", 190),
         ("distribuidor_nombre", "Distribuidor", 200),
         ("distribuidor_dni", "DNI distribuidor", 115),
-        ("distribuidor_telefono", "Tel. distribuidor", 125),
+        ("distribuidor_telefono", "Tel. distribuidor", 200),
         ("__action__", "Acción", 125),
     ]
 
@@ -66,6 +115,7 @@ class BusquedaGuiasPage(QWidget):
         super().__init__(parent)
         self.thread = None
         self.worker = None
+        self._chat_window = None
         self._build_ui()
 
     def _build_ui(self):
@@ -204,6 +254,19 @@ class BusquedaGuiasPage(QWidget):
                         link.linkActivated.connect(self._open_in_chrome)
                         self.table.setCellWidget(r, c, link)
                     continue
+                if key == "distribuidor_telefono":
+                    value = str(row.get(key) or '').strip()
+                    item = QTableWidgetItem(value or '—')
+                    item.setToolTip(value)
+                    self.table.setItem(r, c, item)
+                    if value:
+                        link = QPushButton(value)
+                        link.setCursor(Qt.PointingHandCursor)
+                        link.setStyleSheet('QPushButton { background: transparent; border: 0; padding: 2px 6px; text-align: left; color: #d6caff; text-decoration: underline; } QPushButton:hover { color: white; }')
+                        link.setToolTip('Abrir el chat del chofer en WhatsApp Web')
+                        link.clicked.connect(lambda checked=False, number=value: self._open_driver_chat(number))
+                        self.table.setCellWidget(r, c, link)
+                    continue
                 else:
                     value = row.get(key, "")
                 item = QTableWidgetItem(str(value if value is not None and value != '' else "—"))
@@ -212,6 +275,27 @@ class BusquedaGuiasPage(QWidget):
                 self.table.setItem(r, c, item)
         self.table.resizeRowsToContents()
         self.table.setSortingEnabled(True)
+
+    def _open_driver_chat(self, number):
+        try:
+            phone = normalize_phone(number)
+        except ValueError as exc:
+            QMessageBox.warning(self, 'Teléfono del chofer', str(exc))
+            return
+        current = self._chat_window
+        if current is None or (current.thread.ident is not None and not current.thread.is_alive()):
+            window = ChatWindow()
+            window.signals.error.connect(self._chat_error)
+            window.signals.closed.connect(lambda: self._chat_closed(window))
+            self._chat_window = window
+        self._chat_window.open(phone)
+
+    def _chat_error(self, detail):
+        QMessageBox.warning(self, 'WhatsApp Web', detail)
+
+    def _chat_closed(self, window):
+        if self._chat_window is window:
+            self._chat_window = None
 
     def _render_error_row(self, row_index: int, row: dict):
         entrada = str(row.get("entrada") or "")

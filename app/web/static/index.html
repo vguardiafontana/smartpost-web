@@ -23,6 +23,7 @@
         <button data-step="homeStep" class="nav-button active"><span aria-hidden="true">⌂</span><span>Inicio</span></button>
         <button data-step="composeStep" class="nav-button"><span aria-hidden="true">↗</span><span>Cambio de estado</span></button>
         <button data-step="searchStep" class="nav-button"><span aria-hidden="true">⌕</span><span>Búsqueda de guías</span></button>
+        <button data-step="driverMessagesStep" class="nav-button"><span aria-hidden="true">✉</span><span>Mensajes a choferes</span></button>
         <button data-step="reportsStep" class="nav-button"><span aria-hidden="true">▤</span><span>Reportes y Visitas</span></button>
         <button data-step="visitPhotosStep" class="nav-button"><span aria-hidden="true">▧</span><span>Visitas sin foto</span></button>
       </nav>
@@ -54,12 +55,13 @@
           <p>Consultá envíos, generá reportes y gestioná tus pedidos desde un mismo espacio.</p>
           <div class="welcome-note"><span class="connection-dot"></span> Tus procesos siguen trabajando aunque bloquees el celular.</div>
         </section>
-        <div class="section-label"><span>TUS HERRAMIENTAS</span><span>04 MÓDULOS</span></div>
+        <div class="section-label"><span>TUS HERRAMIENTAS</span><span>05 MÓDULOS</span></div>
         <div class="module-grid">
           <button id="openV2Btn" class="module-btn"><span class="module-number">01 / GESTIÓN <span aria-hidden="true">↗</span></span><strong>Cambio de estado v2</strong><span>Actualizá pedidos por rendición de choferes.</span><span class="module-open">Abrir módulo <span aria-hidden="true">→</span></span></button>
           <button id="openSearchBtn" class="module-btn"><span class="module-number">02 / CONSULTAS <span aria-hidden="true">⌕</span></span><strong>Búsqueda de guías</strong><span>Encontrá envíos por guía, remito o guía agente.</span><span class="module-open">Abrir módulo <span aria-hidden="true">→</span></span></button>
           <button id="openReportsBtn" class="module-btn"><span class="module-number">03 / ARCHIVOS <span aria-hidden="true">▤</span></span><strong>Reportes y Visitas</strong><span>Generá Excel y copiá los mensajes por seller.</span><span class="module-open">Abrir módulo <span aria-hidden="true">→</span></span></button>
           <button id="openVisitPhotosBtn" class="module-btn"><span class="module-number">04 / SEGUIMIENTO <span aria-hidden="true">▧</span></span><strong>Visitas sin foto</strong><span>Revisá las fotos pendientes en cada visita.</span><span class="module-open">Abrir módulo <span aria-hidden="true">→</span></span></button>
+          <button id="openDriverMessagesBtn" class="module-btn"><span class="module-number">05 / MENSAJES <span aria-hidden="true">✉</span></span><strong>Mensajes a choferes</strong><span>Prepará un mensaje y abrilo en WhatsApp.</span><span class="module-open">Abrir módulo <span aria-hidden="true">→</span></span></button>
         </div>
       </div>
 
@@ -151,6 +153,22 @@
           <div id="reportsMeta" class="meta"></div>
           <div id="reportsRows" class="rows"></div>
           <button id="retryReportsBtn" class="primary full hidden">Reintentar generación</button>
+        </section>
+      </div>
+
+      <div id="driverMessagesStep" class="stack hidden">
+        <button class="back-link" data-home>← Inicio</button>
+        <section class="card">
+          <h2>Mensajes a choferes</h2>
+          <label for="driverSearchInput">Guías, remitos o guía agente</label>
+          <textarea id="driverSearchInput" rows="4" placeholder="Pegá uno o varios pedidos"></textarea>
+          <button id="driverSearchBtn" class="primary full" type="button">Buscar pedidos</button>
+        </section>
+        <section id="driverResults" class="card hidden">
+          <label for="driverTemplate">Tipo de mensaje</label>
+          <select id="driverTemplate"><option value="prioridad">Entrega prioritaria</option><option value="entregado">Figura entregado, pero no recibió</option></select>
+          <p class="muted small">Revisá el número y el mensaje. WhatsApp se abre con el texto preparado para que lo envíes vos.</p>
+          <div id="driverRows" class="rows"></div>
         </section>
       </div>
 

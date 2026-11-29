@@ -130,6 +130,10 @@ def _read_distributor_excel_index(path: Path, logger) -> dict[str, dict[str, str
             item = _distributor_from_excel_values(headers, values)
             dni = re.sub(r"\D", "", item.get("dni", ""))
             if dni:
+                previous = index.get(dni)
+                if previous:
+                    # Duplicate identities cannot be treated as an exact match.
+                    item['ambiguous'] = '1'
                 index[dni] = item
         logger.info("[BUSQUEDA] Excel de distribuidores cargado: %s registros.", len(index))
         return index
@@ -956,6 +960,12 @@ def _merge_show(details: dict[str, str], labeled: dict[str, str]) -> dict[str, s
     return details
 
 
+def _exact_registry_identity(dni_key: str, excel_dist: dict) -> bool:
+    """Only an unambiguous registry row for the guide's DNI is trustworthy."""
+    return bool(dni_key and excel_dist and excel_dist.get("phone")
+                and excel_dist.get("dni") == dni_key and not excel_dist.get("ambiguous"))
+
+
 async def search_shipments(cfg: dict, identifiers: list[str], logger) -> list[dict[str, str]]:
     """Búsqueda masiva no destructiva de guía/remito/Guía Agente."""
     from app.descarga.auth import ensure_authenticated, extract_csrf_token
@@ -1082,12 +1092,21 @@ async def search_shipments(cfg: dict, identifiers: list[str], logger) -> list[di
                             distributor_cache[cache_key] = await _search_distributor(context, page, settings, csrf, dist_raw, logger)
                         dist = distributor_cache[cache_key]
 
+                    # Identity as assigned to the guide, independent of the
+                    # phone directory lookup, for manual phone corrections.
+                    details["guia_distribuidor_dni"] = dni_key
+                    details["guia_distribuidor_nombre"] = distributor_ref.get("name", "") or parsed_name
                     details["distribuidor_dni"] = dist.get("dni", "") or parsed_dni
                     details["distribuidor_nombre"] = dist.get("name", "") or distributor_ref.get("name", "") or parsed_name
                     details["distribuidor_telefono"] = dist.get("phone", "")
                     details["telefono_fuente"] = ("ficha del distribuidor" if direct_dist.get("phone") else
                                                      "padrón por DNI" if excel_dist else "búsqueda de distribuidores")
-                    details["chofer_verificado"] = bool(direct_dist.get("phone") and distributor_ref.get("id"))
+                    exact_excel_match = _exact_registry_identity(dni_key, excel_dist)
+                    details["chofer_verificado"] = bool(
+                        (direct_dist.get("phone") and distributor_ref.get("id")) or exact_excel_match
+                    )
+                    if not details.get("distribuidor_id") and exact_excel_match:
+                        details["distribuidor_id"] = "dni:" + dni_key
                     details["show_url"] = settings["base_url"].rstrip("/") + f"/guias/editar-guia-v2/show/{guide}"
                     out.append(details)
                 except Exception as exc:

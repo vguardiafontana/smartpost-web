@@ -8,6 +8,7 @@ from pathlib import Path
 from playwright.async_api import async_playwright
 
 from app.core.config import resolve_path
+from app.denuncias.chrome_profile import chrome_profile_path
 
 
 async def _first_visible(locators):
@@ -1227,7 +1228,7 @@ async def submit_gba_denuncia(
     async with async_playwright() as p:
         logger.info("[DENUNCIAS] Abriendo navegador de Provincia…")
         chromium_profile = resolve_path(cfg, "denuncias_profile")
-        chrome_profile = chromium_profile.with_name(chromium_profile.name + "_chrome")
+        chrome_profile = chrome_profile_path(cfg)
         chrome_profile.mkdir(parents=True, exist_ok=True)
         browser = None
         try:

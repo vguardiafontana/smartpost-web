@@ -1,0 +1,17 @@
+SMARTPOST - EXTENSIÓN DE DENUNCIAS (PRUEBA)
+
+Instalación en Brave:
+1. Abrí brave://extensions/ en tu Brave personal.
+2. Activá “Modo de desarrollador”.
+3. Tocá “Cargar descomprimida” y elegí esta carpeta extension-denuncias.
+4. Fijá SmartPost - Denuncias desde el menú de extensiones para encontrarla fácilmente.
+
+Uso:
+1. En SmartPost, buscá y revisá los pedidos y datos reales. Tocá “Abrir en mi Brave”.
+2. En la web de Provincia aceptá los términos y resolvé vos el CAPTCHA.
+3. Tocá la extensión, elegí “Cargar datos copiados” dentro de los primeros 10 minutos y luego “Completar esta pantalla”.
+4. Revisá lo completado y elegí manualmente género, violencia y las sugerencias que aparezcan. Avanzá por la web y repetí “Completar esta pantalla” en cada paso.
+5. Finalizá la denuncia vos, descargá el PDF, y en SmartPost elegí “Registrar PDF descargado” para guardar los mensajes de esa denuncia.
+6. Tocá “Borrar datos temporales” en la extensión al terminar.
+
+El proceso de Playwright sigue disponible con los botones anteriores. El nuevo proceso no envía el formulario ni mensajes por WhatsApp automáticamente. El PDF debe registrarse antes de cerrar SmartPost. Los selectores editables están en selectors.js.

@@ -11,7 +11,7 @@ async function api(path,options={}){
 function toast(msg){$('toast').textContent=msg;$('toast').classList.remove('hidden');setTimeout(()=>$('toast').classList.add('hidden'),2600)}
 function showLogin(){$('workspaceNav').classList.add('hidden');document.body.classList.remove('authenticated');$('loginView').classList.remove('hidden');$('appView').classList.add('hidden');$('logoutBtn').classList.add('hidden');$('pageTitle').textContent='SmartPost'}
 function showApp(){$('workspaceNav').classList.remove('hidden');document.body.classList.add('authenticated');$('loginView').classList.add('hidden');$('appView').classList.remove('hidden');$('logoutBtn').classList.remove('hidden')}
-function step(name){document.querySelectorAll('[data-step]').forEach(b=>{const active=b.dataset.step===name||(name==='jobStep'&&b.dataset.step==='composeStep');b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});['homeStep','composeStep','jobStep','searchStep','reportsStep','visitPhotosStep'].forEach(id=>$(id).classList.toggle('hidden',id!==name));$('pageTitle').textContent=name==='composeStep'||name==='jobStep'?'Cambio de estado v2':name==='searchStep'?'Búsqueda de guías':name==='reportsStep'?'Reportes y Visitas':name==='visitPhotosStep'?'Visitas sin foto':'SmartPost'}
+function step(name){document.querySelectorAll('[data-step]').forEach(b=>{const active=b.dataset.step===name||(name==='jobStep'&&b.dataset.step==='composeStep');b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});['homeStep','composeStep','jobStep','searchStep','reportsStep','visitPhotosStep','driverMessagesStep'].forEach(id=>$(id).classList.toggle('hidden',id!==name));$('pageTitle').textContent=name==='composeStep'||name==='jobStep'?'Cambio de estado v2':name==='searchStep'?'Búsqueda de guías':name==='reportsStep'?'Reportes y Visitas':name==='visitPhotosStep'?'Visitas sin foto':name==='driverMessagesStep'?'Mensajes a choferes':'SmartPost'}
 function esc(v){return String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]))}
 function safeUrl(v){const s=String(v||'');return /^https:\/\//i.test(s)?s:''}
 
@@ -26,6 +26,7 @@ $('logoutBtn').addEventListener('click',async()=>{try{await api('/api/auth/logou
 document.querySelectorAll('[data-step]').forEach(button=>button.addEventListener('click',()=>{clearTimeout(pollTimer);clearTimeout(reportPollTimer);clearTimeout(visitPhotoTimer);const target=button.dataset.step;step(target);if(target==='jobStep'&&currentJobId)pollJob(currentJobId);if(target==='reportsStep'&&currentReportJobId)pollReportJob(currentReportJobId);if(target==='visitPhotosStep'&&visitPhotoJobId)pollVisitPhotos(visitPhotoJobId)}));
 $('openV2Btn').addEventListener('click',()=>step('composeStep'));
 $('openSearchBtn').addEventListener('click',()=>step('searchStep'));
+$('openDriverMessagesBtn').addEventListener('click',()=>step('driverMessagesStep'));
 $('openReportsBtn').addEventListener('click',()=>{step('reportsStep');if(currentReportJobId)pollReportJob(currentReportJobId)});
 document.querySelectorAll('[data-home]').forEach(b=>b.addEventListener('click',()=>{clearTimeout(pollTimer);clearTimeout(reportPollTimer);step('homeStep')}));
 
@@ -107,6 +108,45 @@ function renderSearchRows(){
   $('searchPhotoSort').textContent=searchPhotoSortMode===1?'Foto · Sí primero':searchPhotoSortMode===2?'Foto · No primero':'Foto ↕';
 }
 $('searchPhotoSort').addEventListener('click',()=>{if(!lastSearchRows.length)return;searchPhotoSortMode=searchPhotoSortMode===1?2:1;renderSearchRows()});
+
+let driverRows=[];
+function driverMessage(row,template){
+  const fields=['guia','cliente','servicio','destinatario','domicilio','localidad','provincia','codigo_postal','estado'].map(k=>String(row[k]||'').trim()).filter(Boolean);
+  const driver=[row.distribuidor_dni,row.distribuidor_nombre||row.distribuidor_raw].filter(Boolean).join(' - ');if(driver)fields.push(driver);
+  const ending=template==='entregado'?'Figura como entregado y el cliente no recibió. A quien entregaron?':'*Entregar con prioridad*';
+  return `Buenas, te hablamos de smartpost por el pedido ${row.entrada||row.guia||''}\n${fields.join(' · ')}\n${ending}`;
+}
+function updateDriverLink(card){
+  const phone=card.dataset.phone||'',message=card.querySelector('.driver-message').value;
+  const link=card.querySelector('.driver-link');
+  link.classList.toggle('hidden',!phone||!message.trim());
+  if(phone&&message.trim())link.href=`https://wa.me/${phone.replace(/\D/g,'')}?text=${encodeURIComponent(message)}`;
+  else link.removeAttribute('href');
+}
+function renderDriverRows(){
+  $('driverRows').innerHTML=driverRows.map((r,i)=>{
+    if(r.error)return `<div class="row"><strong>${esc(r.entrada||'Pedido')}</strong><p class="error">${esc(r.error)}</p></div>`;
+    return `<div class="row driver-card" data-index="${i}" data-phone="${esc(r.whatsapp_phone||'')}"><strong>${esc(r.guia||r.entrada||'Pedido')}</strong><div class="row-detail">Chofer: ${esc(r.distribuidor_nombre||r.distribuidor_raw||'Sin asignar')} ${r.distribuidor_dni?'· DNI '+esc(r.distribuidor_dni):''}</div><label for="driver-phone-${i}">Teléfono del chofer</label><input id="driver-phone-${i}" class="driver-phone" type="tel" value="${esc(r.distribuidor_telefono||'')}" placeholder="Código de área y celular"><p class="driver-phone-status muted small" role="status">${r.whatsapp_phone?'Número listo.':'Completá o corregí el número para abrir WhatsApp.'}</p><label for="driver-message-${i}">Mensaje editable</label><textarea id="driver-message-${i}" class="driver-message">${esc(driverMessage(r,$('driverTemplate').value))}</textarea><a class="link-btn driver-link" target="_blank" rel="noopener">Abrir en WhatsApp</a></div>`;
+  }).join('');
+  $('driverRows').querySelectorAll('.driver-card').forEach(card=>{
+    updateDriverLink(card);
+    card.querySelector('.driver-message').addEventListener('input',()=>updateDriverLink(card));
+    const input=card.querySelector('.driver-phone'),status=card.querySelector('.driver-phone-status');let timer,revision=0;
+    input.addEventListener('input',()=>{
+      const current=++revision;card.dataset.phone='';updateDriverLink(card);clearTimeout(timer);
+      status.textContent='Revisando el número…';
+      timer=setTimeout(async()=>{try{const data=await api('/api/driver-phone',{method:'POST',body:JSON.stringify({phone:input.value})});if(current!==revision)return;card.dataset.phone=data.phone;status.textContent='Número listo.'}catch(err){if(current!==revision)return;status.textContent=err.message}updateDriverLink(card)},350);
+    });
+  });
+}
+$('driverTemplate').addEventListener('change',()=>{
+  $('driverRows').querySelectorAll('.driver-card').forEach(card=>{card.querySelector('.driver-message').value=driverMessage(driverRows[Number(card.dataset.index)],$('driverTemplate').value);updateDriverLink(card)});
+});
+$('driverSearchBtn').addEventListener('click',async()=>{
+  const text=$('driverSearchInput').value.trim();if(!text)return toast('Pegá al menos una guía, remito o guía agente.');
+  const btn=$('driverSearchBtn');btn.disabled=true;btn.textContent='Buscando…';$('driverResults').classList.add('hidden');
+  try{const data=await api('/api/search-guides',{method:'POST',body:JSON.stringify({text})});driverRows=data.rows;renderDriverRows();$('driverResults').classList.remove('hidden')}catch(err){toast(err.message)}finally{btn.disabled=false;btn.textContent='Buscar pedidos'}
+});
 $('searchBtn').addEventListener('click',async()=>{
   const text=$('searchInput').value.trim();if(!text)return toast('Pegá al menos una guía, remito o guía agente.');
   $('searchBtn').disabled=true;$('searchBtn').textContent='Buscando…';$('searchResultsCard').classList.add('hidden');
@@ -183,7 +223,7 @@ function renderGuideTable(targetId,rows,contacts=false,page=0){
   target.innerHTML=`<div class="guide-tools"><span>${start+1}–${Math.min(start+size,rows.length)} de ${rows.length} guías</span><button class="secondary" data-guide-action="copy-all">Copiar guías</button></div><p class="muted small">Deslizá la tabla hacia los costados para ver todas las columnas.</p><div class="guide-table-scroll" tabindex="0" role="region" aria-label="Resultados de guías"><table class="guide-table"><thead><tr>${columns.map(([,label])=>`<th scope="col">${esc(label)}</th>`).join('')}<th scope="col">Acción</th></tr></thead><tbody>${visible.map((row,i)=>{
     if(row.error)return `<tr><td>${esc(row.entrada||'—')}</td><td colspan="${columns.length}">${esc(row.error)}</td></tr>`;
     const url=safeUrl(row.show_url);
-    return `<tr>${columns.map(([key])=>`<td>${esc(guideValue(row,key))}</td>`).join('')}<td class="guide-actions"><button class="secondary" data-guide-action="copy" data-index="${start+i}">Copiar</button>${url?`<a class="link-btn" target="_blank" rel="noopener" href="${esc(url)}">Abrir guía</a>`:''}</td></tr>`;
+    return `<tr>${columns.map(([key])=>`<td>${key==='distribuidor_telefono'&&row.whatsapp_phone?`<a class="phone-link" target="_blank" rel="noopener" href="https://wa.me/${esc(row.whatsapp_phone.replace(/\D/g,''))}">${esc(guideValue(row,key))}</a>`:esc(guideValue(row,key))}</td>`).join('')}<td class="guide-actions"><button class="secondary" data-guide-action="copy" data-index="${start+i}">Copiar</button>${url?`<a class="link-btn" target="_blank" rel="noopener" href="${esc(url)}">Abrir guía</a>`:''}</td></tr>`;
   }).join('')}</tbody></table></div>${rows.length>size?`<div class="guide-tools"><button class="secondary" data-guide-action="prev" ${page===0?'disabled':''}>Anterior</button><span>Página ${page+1} de ${Math.ceil(rows.length/size)}</span><button class="secondary" data-guide-action="next" ${start+size>=rows.length?'disabled':''}>Siguiente</button></div>`:''}`;
   target.onclick=e=>{
     const button=e.target.closest('[data-guide-action]');if(!button)return;

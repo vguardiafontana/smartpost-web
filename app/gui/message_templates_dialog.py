@@ -65,7 +65,7 @@ class MessageTemplatesDialog(QDialog):
         if self.index < 0: return
         example = {'entrada':'12345', 'guia':'12345', 'cliente':'Cliente de ejemplo', 'servicio':'SAMEDAY',
                    'destinatario':'Destinatario de ejemplo', 'domicilio':'Calle 123', 'localidad':'Localidad',
-                   'provincia':'Buenos Aires', 'codigo_postal':'1000', 'estado':'En ruta', 'distribuidor_nombre':'Chofer de ejemplo'}
+                   'provincia':'Buenos Aires', 'codigo_postal':'1000', 'estado':'En ruta', 'distribuidor_nombre':'Chofer de ejemplo', 'distribuidor_dni':'30123456'}
         try: self.preview.setPlainText(render(self.candidate(), [example]))
         except ValueError as exc: self.preview.setPlainText(str(exc))
 

@@ -10,7 +10,7 @@ import phonenumbers
 from phonenumbers import NumberParseException, PhoneNumberFormat, PhoneNumberType
 
 VARIABLES = ('pedido', 'guia', 'remito', 'guia_agente', 'cliente', 'servicio', 'destinatario',
-             'direccion', 'localidad', 'provincia', 'cp', 'estado', 'chofer', 'guias', 'pedidos')
+             'direccion', 'localidad', 'provincia', 'cp', 'estado', 'chofer', 'dni_chofer', 'guias', 'pedidos')
 DETAIL = ('{guia} · {cliente} · {servicio} · {destinatario} · {direccion} · '
           '{localidad} · {provincia} · {cp} · {estado} · {chofer}')
 DEFAULT_TEMPLATES = [
@@ -66,7 +66,8 @@ def values(row):
     result.update({'pedido': str(row.get('entrada') or row.get('guia') or ''),
                    'direccion': str(row.get('domicilio') or ''),
                    'cp': str(row.get('codigo_postal') or ''),
-                   'chofer': str(row.get('distribuidor_nombre') or '')})
+                   'chofer': str(row.get('distribuidor_nombre') or ''),
+                   'dni_chofer': str(row.get('distribuidor_dni') or '').strip()})
     return result
 
 
@@ -80,7 +81,10 @@ def render(template, rows):
     formatted = []
     for item in data:
         fields = [item[k] for k in ('guia', 'cliente', 'servicio', 'destinatario', 'direccion',
-                                     'localidad', 'provincia', 'cp', 'estado', 'chofer') if item[k]]
+                                     'localidad', 'provincia', 'cp', 'estado') if item[k]]
+        driver = ' - '.join(value for value in (item['dni_chofer'], item['chofer']) if value)
+        if driver:
+            fields.append(driver)
         formatted.append(' · '.join(fields))
     context = dict(data[0])
     context['detalle'] = formatted[0]
