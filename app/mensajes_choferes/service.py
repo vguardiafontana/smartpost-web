@@ -43,7 +43,16 @@ def normalize_phone(raw):
     if number.country_code != 54 or not phonenumbers.is_valid_number(number):
         raise ValueError('Revisá el número argentino y el código de área.')
     if phonenumbers.number_type(number) not in (PhoneNumberType.MOBILE, PhoneNumberType.FIXED_LINE_OR_MOBILE):
-        raise ValueError('El número debe corresponder a un celular argentino.')
+        # Los celulares suelen guardarse como área + número, sin el 15 ni el 9.
+        national = str(number.national_number)
+        if len(national) == 10:
+            candidate = phonenumbers.parse('+549' + national, None)
+            if phonenumbers.is_valid_number(candidate) and phonenumbers.number_type(candidate) == PhoneNumberType.MOBILE:
+                number = candidate
+            else:
+                raise ValueError('El número debe corresponder a un celular argentino.')
+        else:
+            raise ValueError('El número debe corresponder a un celular argentino.')
     return phonenumbers.format_number(number, PhoneNumberFormat.E164)
 
 
@@ -136,38 +145,51 @@ async def send_batch(cfg, drafts, account, state, on_progress=None):
     """Envía secuencialmente y detiene el lote ante pérdida de sesión."""
     import asyncio
     import uuid
-    from app.delivery.gateway import profile_session, enviar_texto
-    from app.delivery.whatsapp import wait_until_logged_in
+    import time
+    from app.delivery.gateway import operacion, esperar_turno, recordar_despacho
+    from app.delivery.types import Destino
 
     batch_id = uuid.uuid4().hex
-    state.recover_driver_messages()
-    for item in drafts:
-        previous = state.conn.execute(
-            "SELECT 1 FROM driver_messages WHERE phone=? AND body=? AND status IN ('sending','unconfirmed') LIMIT 1",
-            (item['telefono'], item['texto']),
-        ).fetchone()
-        if previous:
-            raise RuntimeError('Este mensaje quedó sin confirmar. Revisá el historial y el chat antes de volver a enviarlo.')
-    for item in drafts:
-        state.create_driver_message(item, batch_id, account)
     try:
-        async with profile_session(cfg, visible=not bool((cfg.get('whatsapp') or {}).get('headless', False))) as context:
-            page = context.pages[0] if context.pages else await context.new_page()
-            await wait_until_logged_in(page)
-            for index, item in enumerate(drafts):
-                if index: await asyncio.sleep(3)
-                def mark_sending(): state.set_driver_message_status(item['id'], 'sending')
-                try:
-                    result = await enviar_texto(page, item['telefono'], item['texto'], mark_sending)
-                    state.set_driver_message_status(item['id'], result['status'], result['reason'])
-                    if on_progress: on_progress(index, result)
-                    if result['status'] == 'unconfirmed': break
-                except Exception as exc:
-                    current = state.conn.execute('SELECT status FROM driver_messages WHERE id=?', (item['id'],)).fetchone()
-                    status = 'unconfirmed' if current and current['status'] == 'sending' else 'not_sent'
-                    state.set_driver_message_status(item['id'], status, str(exc))
-                    if on_progress: on_progress(index, {'status': status, 'reason': str(exc)})
-                    break
+        async with operacion(cfg, prueba=True) as operation:
+            state.recover_driver_messages()
+            async with operation.lote() as wa:
+                session = await wa.estado()
+                for item in drafts:
+                    state.create_driver_message(item, batch_id, session.cuenta or account)
+                for index, item in enumerate(drafts):
+                    marked = False
+
+                    def mark_sending():
+                        nonlocal marked
+                        state.begin_driver_attempt(item['id'], wa.motor,
+                                                   time.time() if wa.motor == 'baileys' else None)
+                        marked = True
+                        if wa.motor == 'baileys':
+                            recordar_despacho(state)
+
+                    try:
+                        if wa.motor == 'baileys':
+                            def inform_wait():
+                                if on_progress:
+                                    on_progress(index, {'status': 'pending', 'reason': 'Esperando turno para enviar…'})
+                            await esperar_turno(cfg, state, inform_wait)
+                        elif index:
+                            await asyncio.sleep(3)
+                        destination = await wa.resolver_destino(Destino('telefono', item['telefono']))
+                        result = await wa.enviar_texto(destination, item['texto'], id_envio=item['id'],
+                                                       antes_de_enviar=mark_sending)
+                        status, reason, reference = result.estado, result.detalle, result.referencia
+                    except Exception as exc:
+                        status = 'unconfirmed' if marked else 'not_sent'
+                        reason, reference = str(exc), None
+                    state.finish_driver_attempt(item['id'], status, reason, reference)
+                    if on_progress:
+                        on_progress(index, {'status': status, 'reason': reason})
+                    if status != 'sent':
+                        break
+    except RuntimeError:
+        raise
     except Exception as exc:
         raise RuntimeError('No se pudo continuar el lote. Revisá la sesión de WhatsApp. ' + str(exc)) from exc
     return batch_id

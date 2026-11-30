@@ -1,0 +1,195 @@
+"""Adaptador de SmartPost para Baileys."""
+import asyncio
+import os
+import threading
+import uuid
+from base64 import b64decode
+from dataclasses import asdict, replace
+from unicodedata import normalize
+
+from app.core.config import resolve_path
+from app.delivery.baileys_process import Bridge, BridgeError
+from app.delivery.types import DestinoResuelto, EstadoSesion, Grupo, Resultado
+
+TEXT = {
+    "BUSY": "WhatsApp está ocupado. Esperá a que termine la operación.",
+    "UNLINKED": "Vinculá WhatsApp para seguir.",
+    "RECONNECTING": "Se perdió la conexión. SmartPost está intentando recuperarla.",
+    "RECONNECT_FAILED": "No pude reconectar. Revisá internet y tocá Vincular WhatsApp.",
+    "REPLACED": "La sesión se abrió en otra instancia. Cerrala y volvé a vincular si sigue desconectada.",
+    "RESTRICTED": "WhatsApp restringió la sesión. Revisá la cuenta desde el teléfono.",
+    "CONTACT_NOT_FOUND": "WhatsApp no encontró ese número. Revisalo y volvé a intentar.",
+    "GROUP_AMBIGUOUS": "Hay más de un grupo con ese nombre. Elegí el correcto en Configuración.",
+    "GROUP_NOT_FOUND": "El grupo no está disponible en esta cuenta. Revisá la vinculación y el grupo.",
+    "GROUP_CHANGED": "El grupo cambió de nombre o de cuenta. Revisá la selección en Configuración.",
+    "ENGINE_MISSING": "Falta el componente de Baileys. Reinstalá SmartPost o elegí WhatsApp Web en Configuración.",
+    "SEND_UNCONFIRMED": "No pude confirmar el envío. Revisá el chat antes de volver a enviarlo.",
+    "ARCHIVE_WEB_REQUIRED": "Para archivar o desarchivar, SmartPost necesita abrir WhatsApp Web. ¿Querés continuar?",
+    "AUTH_STORAGE": "No pude guardar la sesión de WhatsApp. Revisá los permisos de la carpeta de SmartPost.",
+    "FILE_INVALID": "El archivo está vacío, no se puede leer o supera los 50 MB.",
+    "DESTINATION_EXPIRED": "La sesión cambió. Volvé a revisar el destinatario.",
+    "LINK_TIMEOUT": "El QR venció. Tocá Vincular WhatsApp para volver a intentar.",
+    "WRONG_NODE": "La versión de Node o Baileys no coincide con la del instalador.",
+    "PILOT_ONLY": "En el piloto sólo podés hacer envíos desde Probar WhatsApp.",
+}
+
+
+def detalle(code):
+    return TEXT.get(code, "No se pudo completar la operación de WhatsApp. Volvé a intentar.")
+
+
+class WhatsAppError(RuntimeError):
+    def __init__(self, code, *, retryable=False):
+        super().__init__(detalle(code))
+        self.code = code
+        self.retryable = retryable
+
+
+_bridge = None
+_guard = threading.Lock()
+
+
+def cerrar_puente():
+    global _bridge
+    with _guard:
+        old, _bridge = _bridge, None
+    if old is not None:
+        old.close()
+
+
+class BaileysEngine:
+    name = "baileys"
+
+    def __init__(self, cfg, *, fake=False, executable=None):
+        self.cfg = cfg
+        self.fake = fake or os.environ.get("SMARTPOST_WA_TEST_ONLY") == "1"
+        self.executable = executable
+
+    async def _client(self):
+        global _bridge
+        folder = resolve_path(self.cfg, "whatsapp_baileys_profile")
+        with _guard:
+            if _bridge is not None and (_bridge.process.poll() is not None or
+                                       _bridge.session_dir != folder.resolve() or _bridge.fake != self.fake):
+                old, _bridge = _bridge, None
+                old.close()
+            if _bridge is None:
+                _bridge = Bridge(folder, fake=self.fake, executable=self.executable)
+                fresh = True
+            else:
+                fresh = False
+            client = _bridge
+        if fresh:
+            try:
+                hello = await client.hello()
+                if hello != {"protocol": 1, "node_version": "26.13.1", "baileys_version": "7.0.0-rc14"}:
+                    raise BridgeError("WRONG_NODE")
+            except BaseException:
+                cerrar_puente()
+                raise
+        return client
+
+    async def _call(self, name, params=None, timeout=30):
+        try:
+            return await (await self._client()).call(name, params, timeout)
+        except BridgeError as exc:
+            raise WhatsAppError(exc.code, retryable=exc.retryable) from None
+
+    async def estado(self):
+        return EstadoSesion(**await self._call("session.status"))
+
+    async def _ready(self):
+        for _ in range(60):
+            state = await self.estado()
+            if state.estado == "vinculado":
+                return state
+            if state.estado not in {"conectando", "reconectando"}:
+                raise WhatsAppError(state.codigo or "UNLINKED")
+            await asyncio.sleep(0.25)
+        raise WhatsAppError("RECONNECTING", retryable=True)
+
+    async def vincular(self, *, on_qr=None, on_estado=None, cancel=None, timeout_s=300):
+        attempt = uuid.uuid4().hex
+        client = None
+        try:
+            client = await self._client()
+            state = EstadoSesion(**await client.call("session.link", {"attempt_id": attempt}))
+            deadline = asyncio.get_running_loop().time() + timeout_s
+            while True:
+                if cancel is not None and cancel.is_set():
+                    return EstadoSesion(self.name, "sin_vincular")
+                if state.estado == "vinculado":
+                    return state
+                if state.estado in {"bloqueado", "sin_vincular"}:
+                    raise WhatsAppError(state.codigo or "UNLINKED")
+                if asyncio.get_running_loop().time() >= deadline:
+                    raise WhatsAppError("LINK_TIMEOUT")
+                event = client.take_event("session.status", attempt)
+                if event is not None and on_estado:
+                    on_estado(event["estado"])
+                qr = client.take_event("session.qr", attempt)
+                if qr and on_qr:
+                    on_qr(b64decode(qr["png_b64"], validate=True))
+                await asyncio.sleep(0.25)
+                state = EstadoSesion(**await client.call("session.status", timeout=5))
+        except BridgeError as exc:
+            raise WhatsAppError(exc.code) from None
+        finally:
+            if client is not None:
+                try:
+                    await client.call("session.cancel", {"attempt_id": attempt}, timeout=5)
+                except BridgeError:
+                    cerrar_puente()
+                client.take_event("session.qr", attempt)
+                client.take_event("session.status", attempt)
+
+    async def listar_grupos(self):
+        await self._ready()
+        return tuple(Grupo(**item) for item in (await self._call("groups.list"))["groups"])
+
+    async def resolver_destino(self, destino):
+        session = await self._ready()
+        saved = (self.cfg.get("whatsapp", {}).get("baileys_groups") or {}).get(destino.rol)
+        if destino.tipo == "telefono":
+            from app.mensajes_choferes.service import normalize_phone
+            destino = replace(destino, valor=normalize_phone(destino.valor))
+        if destino.tipo == "grupo" and saved:
+            if saved["cuenta"] != session.cuenta:
+                raise WhatsAppError("GROUP_CHANGED")
+            group = next((item for item in await self.listar_grupos() if item.id_opaco == saved["jid"]), None)
+            titles = {normalize("NFC", value).strip() for value in (
+                group.titulo if group else "", saved["titulo"], destino.valor,
+            )}
+            if group is None or len(titles) != 1:
+                raise WhatsAppError("GROUP_CHANGED")
+            destino = replace(destino, valor=saved["jid"])
+        resolved = DestinoResuelto(**await self._call("destination.resolve", asdict(destino)))
+        if resolved.cuenta != session.cuenta:
+            raise WhatsAppError("DESTINATION_EXPIRED")
+        return resolved
+
+    async def _send(self, method, args, id_envio):
+        try:
+            raw = await (await self._client()).call(method, args, timeout=150)
+        except BridgeError as exc:
+            if exc.stage == "pre_dispatch":
+                return Resultado("not_sent", id_envio, codigo=exc.code, detalle=detalle(exc.code),
+                                 reintentable=exc.retryable)
+            return Resultado("unconfirmed", id_envio, codigo="SEND_UNCONFIRMED",
+                             detalle=detalle("SEND_UNCONFIRMED"))
+        status = raw["estado"]
+        return Resultado(status, id_envio, raw.get("referencia"),
+                         "SEND_UNCONFIRMED" if status == "unconfirmed" else None,
+                         detalle("SEND_UNCONFIRMED") if status == "unconfirmed" else "")
+
+    async def enviar_texto(self, destino, texto, *, id_envio, antes_de_enviar):
+        antes_de_enviar()
+        return await self._send("text.send", {"id_opaco": destino.id_opaco, "texto": texto,
+                                             "id_envio": id_envio}, id_envio)
+
+    async def enviar_archivo(self, destino, ruta, *, nombre, mime, texto, id_envio, antes_de_enviar):
+        antes_de_enviar()
+        return await self._send("file.send", {
+            "id_opaco": destino.id_opaco, "ruta": str(ruta.resolve()), "nombre": nombre,
+            "mime": mime, "texto": texto, "id_envio": id_envio,
+        }, id_envio)

@@ -1,0 +1,4 @@
+﻿Cerrá SmartPost y extraé este ZIP completo en una copia del proyecto, junto a desktop.py.
+Abrí ABRIR_PILOTO_BAILEYS.vbs. Al primer arranque conserva los grupos y copia el perfil local de Precis.
+En Configuración, elegí Baileys y tocá Vincular WhatsApp.
+Para otra PC poné SmartPost_Configuracion.json junto al instalador actualizado. Iniciá sesión en Precis allí.

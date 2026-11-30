@@ -1,14 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
-
-from playwright.async_api import async_playwright
 
 from app.core.config import resolve_path, seller_map
 from app.core.models import RunContext
 from app.core.state import StateDB
-from app.delivery.whatsapp import wait_until_logged_in, _wa_perf
-from app.delivery.gateway import profile_session, enviar_archivo
+from app.delivery.documents import enviar_documento
+from app.delivery.gateway import operacion
 from app.denuncias.messages import seller_message
 import re
 import unicodedata
@@ -37,39 +36,31 @@ async def send_denuncia_pdf(pdf_path: Path, grouped_remitos: dict[str, list[str]
         "whatsapp": {"browser": wa_cfg.get("browser", "chromium"), "attachment_caption": ""},
         "performance": {"whatsapp": wa_cfg.get("performance", {})},
     }
-    profile = resolve_path(cfg, "whatsapp_profile")
     screenshots = resolve_path(cfg, "logs") / "whatsapp_screens"
     auto_send = bool(wa_cfg.get("auto_send", True)) and not run.dry_run
     results = []
 
-    async with profile_session(cfg, visible=not bool(wa_cfg.get("headless", False))) as context:
-        try:
-            page = context.pages[0] if context.pages else await context.new_page()
-            await wait_until_logged_in(page)
-            # General operations group: PDF only.
-            results.append(await enviar_archivo(page, pdf_path, "DENUNCIA", general_group, auto_send, screenshots, settings, state, run, message_template=""))
-            if results[-1].get("status") == "unconfirmed":
-                return results
-            between_ms = int(_wa_perf(settings, "between_sends_ms", 150))
-            if between_ms > 0: await page.wait_for_timeout(between_ms)
-
+    async with operacion(cfg, dry_run=not auto_send) as operation:
+        async with operation.lote() as wa:
+            jobs = [("DENUNCIA", general_group, "denuncias:general", "")]
             for seller, remitos in grouped_remitos.items():
-                group = custom_groups.get(norm_name(seller), "")
-                if not group:
-                    scfg = sellers.get(seller)
-                    group = str((scfg or {}).get("whatsapp_group", "")).strip()
+                group = custom_groups.get(norm_name(seller)) or str(
+                    (sellers.get(seller) or {}).get("whatsapp_group", "")
+                ).strip()
                 if not group:
                     raise RuntimeError(
                         f"Falta el grupo de WhatsApp del seller {seller}. "
                         "Configurá ese seller en Configuración → Denuncias → Grupos adicionales."
                     )
-                message = seller_message(remitos, singular, plural)
-                res = await enviar_archivo(page, pdf_path, f"DENUNCIA {seller}", group, auto_send, screenshots, settings, state, run, message_template=message)
-                results.append(res)
-                if res.get("status") == "unconfirmed":
-                    return results
-                logger.info("[DENUNCIAS][WHATSAPP] %s -> %s (%s)", seller, group, res.get("status"))
-                if between_ms > 0: await page.wait_for_timeout(between_ms)
-        finally:
-            pass
+                jobs.append((f"DENUNCIA {seller}", group, f"denuncias:seller:{seller}",
+                             seller_message(remitos, singular, plural)))
+            for seller, group, role, template in jobs:
+                result = await enviar_documento(wa, pdf_path, seller, group, role, auto_send, screenshots,
+                                                 settings, state, run, template)
+                results.append(result)
+                logger.info("[DENUNCIAS][WHATSAPP] %s: %s", seller, result["status"])
+                if result["status"] in {"unconfirmed", "not_sent"}:
+                    break
+                if wa.motor == "playwright":
+                    await asyncio.sleep(max(0, int(wa_cfg.get("performance", {}).get("between_sends_ms", 150))) / 1000)
     return results

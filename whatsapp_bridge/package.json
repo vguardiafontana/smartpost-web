@@ -1,0 +1,8 @@
+{
+  "name": "smartpost-whatsapp-bridge",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "26.13.1" },
+  "scripts": { "test": "node --test" },
+  "dependencies": { "baileys": "7.0.0-rc14", "qrcode": "1.5.4" }
+}

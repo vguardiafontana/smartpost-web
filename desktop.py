@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import sys
+from pathlib import Path
 
 from app.core.runtime_paths import configure_bundled_playwright, ensure_data_dirs, resource_path
 
@@ -9,8 +11,27 @@ def main() -> int:
     if len(sys.argv) == 3 and sys.argv[1] == "--self-test":
         from app.core.self_test import run_self_test
         return run_self_test(sys.argv[2])
+    if len(sys.argv) == 3 and sys.argv[1] == "--importar-configuracion-inicial":
+        from app.core.config_transfer import seed_install
+        from app.core.runtime_paths import data_root
+
+        try:
+            seed_install(Path(sys.argv[2]), data_root())
+        except (OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError):
+            return 2
+        return 0
     from app.core.config import ensure_user_config
     configure_bundled_playwright()
+    pilot_warning = False
+    pilot_source = os.environ.get("SMARTPOST_PILOT_SOURCE_DIR")
+    if pilot_source:
+        from app.core.config_transfer import seed_pilot
+        from app.core.runtime_paths import data_root
+
+        try:
+            seed_pilot(Path(pilot_source), data_root())
+        except (OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError):
+            pilot_warning = True
     ensure_data_dirs()
     ensure_user_config()
 
@@ -19,10 +40,13 @@ def main() -> int:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('SmartPost.Desktop')
 
     from PySide6.QtGui import QIcon
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QMessageBox
     from app.gui.main_window import MainWindow
 
+    from app.delivery.gateway import cerrar_servicio
+
     app = QApplication(sys.argv)
+    app.aboutToQuit.connect(cerrar_servicio)
     app.setApplicationName("SmartPost")
     app.setOrganizationName("SmartPost")
     icon = resource_path("assets/smartpost.ico")
@@ -31,6 +55,9 @@ def main() -> int:
     app.setStyle("Fusion")
     window = MainWindow()
     window.show()
+    if pilot_warning:
+        QMessageBox.warning(window, "Configuración del piloto",
+                            "No pude copiar todos los datos de SmartPost. Cerrá tu versión anterior y volvé a abrir el piloto.")
     return app.exec()
 
 

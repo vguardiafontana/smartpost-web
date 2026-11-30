@@ -1,3 +1,9 @@
+## Piloto de WhatsApp en escritorio
+
+- Motor Baileys seleccionable y vinculación por QR dentro de SmartPost.
+- Mensajes, Planillas y PDF pueden enviarse por el motor elegido. WhatsApp Web sigue disponible en Configuración y para archivar chats.
+- Los adjuntos y textos sin confirmación quedan para revisión.
+
 SmartPost Desktop — mensajes a choferes
 
 - Se incorpora la preparación de mensajes con plantillas editables, búsqueda de pedidos, agrupación por chofer y revisión antes de confirmar.

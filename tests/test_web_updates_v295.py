@@ -106,11 +106,17 @@ def test_guide_cache_is_per_run_and_does_not_leak_mutable_results():
     asyncio.run(run())
 
 
-def test_linux_does_not_download_excel_requiring_windows_com(monkeypatch):
+def test_linux_ignores_invalid_distributor_export_without_excel_com(monkeypatch):
     from app.busqueda_guias import service
     monkeypatch.setattr(service, 'sys', SimpleNamespace(platform='linux'))
-    # Neither page nor request is accessed on Linux.
-    assert asyncio.run(service._download_distributor_excel_index(None, None, {}, logging.getLogger('test'))) == {}
+    response = SimpleNamespace(ok=True, body=AsyncMock(return_value=b'no es un XLS'))
+    request = SimpleNamespace(post=AsyncMock(return_value=response))
+    page = SimpleNamespace(goto=AsyncMock(), locator=lambda _: SimpleNamespace(count=AsyncMock(return_value=0)))
+    result = asyncio.run(service._download_distributor_excel_index(
+        page, SimpleNamespace(request=request), {'base_url': 'https://epresis.test'}, logging.getLogger('test'),
+    ))
+    assert result == {}
+    request.post.assert_awaited_once()
 
 
 def test_job_retry_preserves_selected_date_and_cache_avoids_reads(tmp_path, monkeypatch):

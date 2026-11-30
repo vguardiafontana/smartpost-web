@@ -1,0 +1,81 @@
+"""Consulta de distribuidores en el padrón de Epresis."""
+import json
+import logging
+import re
+
+from playwright.async_api import async_playwright
+from app.core.config import epresis_settings, resolve_path
+from app.descarga.auth import ensure_authenticated, extract_csrf_token
+from app.busqueda_guias.service import (_extract_distributor_rows, _extract_distributor_phone, _first,
+                                         _download_distributor_excel_index)
+
+
+async def buscar_distribuidores(cfg, consulta):
+    query = consulta.strip()
+    if not query:
+        return []
+    settings = epresis_settings(cfg)
+    path = str((cfg.get('busqueda_guias') or {}).get('distributor_search_path') or
+               (cfg.get('denuncias') or {}).get('distributor_search_path') or '/distribuidores/lista-distribuidores')
+    url = settings['base_url'].rstrip('/') + path
+    logger = logging.getLogger('smartpost.distribuidores')
+    async with async_playwright() as p:
+        profile = resolve_path(cfg, 'epresis_profile')
+        profile.mkdir(parents=True, exist_ok=True)
+        context = await p.chromium.launch_persistent_context(user_data_dir=str(profile),
+            headless=bool(settings.get('headless', True)), accept_downloads=True)
+        try:
+            page = context.pages[0] if context.pages else await context.new_page()
+            await ensure_authenticated(page, settings, logger)
+            response = await page.goto(url, wait_until='domcontentloaded', timeout=settings['request_timeout_ms'])
+            if response and response.status >= 400:
+                raise RuntimeError('No pude abrir el padrón de distribuidores en Epresis.')
+            csrf = await extract_csrf_token(page)
+            field = 'dni' if re.fullmatch(r'[\d.\s]+', query) else 'apellido'
+            terms = [re.sub(r'\D', '', query)] if field == 'dni' else list(dict.fromkeys(
+                word.strip(',') for word in query.split() if word.strip(',')))
+            results = []
+            seen = set()
+            api_error = None
+            for term in terms:
+                response = await context.request.post(url, form={'limit': '50', 'offset': '0', '_token': csrf,
+                    'estado': '1', 'filter': json.dumps({field: term}, ensure_ascii=False)},
+                    headers={'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Referer': url},
+                    timeout=int(settings.get('request_timeout_ms', 30000)))
+                if not response.ok:
+                    api_error = response.status
+                    break
+                try:
+                    data = await response.json()
+                except Exception:
+                    data = await response.text()
+                for row in _extract_distributor_rows(data):
+                    name = ' '.join(str(row.get(k) or '').strip() for k in ('nombre', 'apellido')).strip()
+                    dni = _first(row.get('dni'), row.get('documento'), row.get('codigo'))
+                    phone = _first(row.get('telefono'), row.get('celular'), _extract_distributor_phone(row))
+                    key = (name, dni, phone)
+                    if (name or dni) and key not in seen:
+                        seen.add(key)
+                        results.append({'name': name or 'Distribuidor', 'dni': dni, 'phone': phone})
+            if api_error or any(not item['phone'] and item['dni'] for item in results):
+                directory = await _download_distributor_excel_index(page, context, settings, logger)
+                if api_error:
+                    if not directory:
+                        raise RuntimeError(f'No pude consultar el padrón de Epresis (HTTP {api_error}) ni descargar su lista de distribuidores.')
+                    tokens = [word.casefold().strip(',') for word in query.split() if word.strip(',')]
+                    query_dni = re.sub(r'\D', '', query)
+                    for dni, item in directory.items():
+                        name = item.get('name', '').strip()
+                        matches = (query_dni in dni if field == 'dni' else
+                                   all(token in name.casefold() for token in tokens))
+                        if matches:
+                            results.append({'name': name or 'Distribuidor', 'dni': dni,
+                                            'phone': item.get('phone', '')})
+                for item in results:
+                    dni = re.sub(r'\D', '', item['dni'])
+                    match = directory.get(dni) if dni else None
+                    if not item['phone'] and match and not match.get('ambiguous'):
+                        item['phone'] = match.get('phone', '')
+            return results
+        finally:
+            await context.close()

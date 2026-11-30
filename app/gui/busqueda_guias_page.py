@@ -49,21 +49,10 @@ class ChatWindow:
 
     async def _browse(self):
         from app.core.config import load_config
-        from app.delivery.gateway import profile_session
-        from app.delivery.whatsapp import wait_until_logged_in
+        from app.delivery.gateway import abrir_sesion_chat_legacy
 
-        async with profile_session(load_config(), visible=True) as context:
-            page = context.pages[0] if context.pages else await context.new_page()
-            await wait_until_logged_in(page)
-            while not page.is_closed():
-                try:
-                    phone = self.pending.get_nowait()
-                except queue.Empty:
-                    await asyncio.sleep(0.2)
-                    continue
-                digits = ''.join(ch for ch in phone if ch.isdigit())
-                await page.goto(f'https://web.whatsapp.com/send?phone={digits}',
-                                wait_until='domcontentloaded')
+        await abrir_sesion_chat_legacy(load_config(), self.pending)
+
 
 
 class CopyableTableWidget(QTableWidget):
@@ -281,6 +270,14 @@ class BusquedaGuiasPage(QWidget):
             phone = normalize_phone(number)
         except ValueError as exc:
             QMessageBox.warning(self, 'Teléfono del chofer', str(exc))
+            return
+        from app.core.config import load_config
+        from app.delivery.gateway import abrir_chat_manual
+
+        opened = abrir_chat_manual(load_config(), phone)
+        if opened is not None:
+            if not opened:
+                self._chat_error("No pude abrir el chat de WhatsApp.")
             return
         current = self._chat_window
         if current is None or (current.thread.ident is not None and not current.thread.is_alive()):

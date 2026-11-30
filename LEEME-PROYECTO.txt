@@ -1,0 +1,4 @@
+﻿Extraé el ZIP completo en una carpeta nueva. En esta PC abrí ABRIR_PILOTO_BAILEYS.vbs para usar la configuración y el perfil de Precis anteriores.
+Este es el proyecto fuente. Necesita Python y las dependencias de SmartPost ya instaladas. Node y Baileys están incluidos.
+El piloto usa datos separados. En Configuración elegí Baileys y usá Probar WhatsApp para tus pruebas.
+SmartPost_Configuracion.json contiene tus grupos y preferencias. Conservalo de forma privada.

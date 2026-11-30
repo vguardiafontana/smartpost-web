@@ -38,6 +38,20 @@ class StateDB:
                 started_at TEXT NOT NULL,
                 PRIMARY KEY(report_sha256, whatsapp_group)
             );
+            CREATE TABLE IF NOT EXISTS whatsapp_file_attempts (
+                id_envio TEXT PRIMARY KEY, sha256 TEXT NOT NULL, grupo TEXT NOT NULL,
+                nombre TEXT NOT NULL, cuenta TEXT, jid TEXT, engine TEXT NOT NULL,
+                status TEXT NOT NULL, referencia TEXT, created_at TEXT NOT NULL,
+                seller TEXT NOT NULL, run_date TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS whatsapp_file_match
+                ON whatsapp_file_attempts(sha256, cuenta, jid, status);
+            CREATE TABLE IF NOT EXISTS whatsapp_driver_attempts (
+                id_envio TEXT PRIMARY KEY, engine TEXT NOT NULL, referencia TEXT
+            );
+            CREATE TABLE IF NOT EXISTS whatsapp_dispatch_times (
+                id_envio TEXT PRIMARY KEY, dispatched_at_utc REAL NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS driver_messages (
                 id TEXT PRIMARY KEY, batch_id TEXT NOT NULL, driver TEXT NOT NULL,
                 phone TEXT NOT NULL, guides TEXT NOT NULL, body TEXT NOT NULL,
@@ -129,6 +143,66 @@ class StateDB:
                 "DELETE FROM whatsapp_pending_confirmation WHERE report_sha256=? AND whatsapp_group=?",
                 (report_sha256, group),
             )
+
+    def dispatch_times(self, since):
+        return [row[0] for row in self.conn.execute(
+            "SELECT dispatched_at_utc FROM whatsapp_dispatch_times WHERE dispatched_at_utc>? "
+            "ORDER BY dispatched_at_utc", (since,),
+        )]
+
+    def begin_file_attempt(self, send_id, sha, group, name, seller, run_date, destination, at):
+        now = datetime.now().astimezone().isoformat()
+        with self.conn:
+            self.conn.execute("INSERT INTO whatsapp_pending_confirmation VALUES(?,?,?,?)",
+                              (sha, group, seller, now))
+            self.conn.execute(
+                "INSERT INTO whatsapp_file_attempts VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                (send_id, sha, group, name, destination.cuenta, destination.id_opaco,
+                 destination.motor, "sending", None, now, seller, run_date),
+            )
+            self.conn.execute("INSERT INTO whatsapp_dispatch_times VALUES(?,?)", (send_id, at))
+
+    def find_file_attempt(self, sha, cuenta, jid):
+        row = self.conn.execute(
+            "SELECT status FROM whatsapp_file_attempts WHERE sha256=? AND cuenta=? AND jid=? "
+            "AND status IN ('sent','sending','unconfirmed') ORDER BY status='sent' DESC LIMIT 1",
+            (sha, cuenta, jid),
+        ).fetchone()
+        return row["status"] if row else None
+
+    def pending_file_attempts(self):
+        return self.conn.execute(
+            "SELECT * FROM whatsapp_file_attempts WHERE status IN ('sending','unconfirmed') ORDER BY created_at"
+        ).fetchall()
+
+    def finish_file_attempt(self, send_id, status, reference=None):
+        with self.conn:
+            row = self.conn.execute("SELECT * FROM whatsapp_file_attempts WHERE id_envio=?", (send_id,)).fetchone()
+            if row is None:
+                return
+            self.conn.execute("UPDATE whatsapp_file_attempts SET status=?, referencia=COALESCE(?,referencia) "
+                              "WHERE id_envio=?", (status, reference, send_id))
+            if status == "sent":
+                self.conn.execute("INSERT OR REPLACE INTO sent_ledger VALUES(?,?,?,?,?)",
+                                  (row["sha256"], row["grupo"], row["seller"], row["run_date"],
+                                   datetime.now().astimezone().isoformat()))
+            if status in {"sent", "not_sent"}:
+                self.conn.execute("DELETE FROM whatsapp_pending_confirmation WHERE report_sha256=? AND whatsapp_group=?",
+                                  (row["sha256"], row["grupo"]))
+
+    def begin_driver_attempt(self, message_id, engine, at=None):
+        with self.conn:
+            self.conn.execute("INSERT INTO whatsapp_driver_attempts VALUES(?,?,NULL)", (message_id, engine))
+            self.conn.execute("UPDATE driver_messages SET status='sending' WHERE id=?", (message_id,))
+            if at is not None:
+                self.conn.execute("INSERT INTO whatsapp_dispatch_times VALUES(?,?)", (message_id, at))
+
+    def finish_driver_attempt(self, message_id, status, detail, reference):
+        with self.conn:
+            self.conn.execute("UPDATE whatsapp_driver_attempts SET referencia=? WHERE id_envio=?",
+                              (reference, message_id))
+            self.conn.execute("UPDATE driver_messages SET status=?, detail=?, updated_at=? WHERE id=?",
+                              (status, detail, datetime.now().astimezone().isoformat(), message_id))
 
     def create_driver_message(self, item: dict, batch_id: str, account: str) -> None:
         import json

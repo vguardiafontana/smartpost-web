@@ -30,8 +30,9 @@ class SendWorker(QObject):
             cfg = load_config(); state = StateDB(resolve_path(cfg, 'state_db'))
             asyncio.run(send_batch(cfg, self.drafts, self.account, state, self.progress.emit))
             self.finished.emit(True, '')
-        except Exception:
-            self.finished.emit(False, traceback.format_exc())
+        except Exception as exc:
+            logging.exception('Error al enviar mensajes a choferes')
+            self.finished.emit(False, str(exc) or 'No se pudo completar el envío.')
         finally:
             if state: state.close()
 
@@ -58,15 +59,6 @@ class DriverMessagesPage(QWidget):
         self.templates = QComboBox()
         self.templates.currentIndexChanged.connect(self.template_changed)
         template_row.addWidget(self.templates, 1)
-        options = QToolButton()
-        options.setText('Opciones')
-        options.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        menu = QMenu(options)
-        menu.addAction('Administrar plantillas', self.manage_templates)
-        menu.addAction('Ver historial', self.history)
-        menu.addAction('Revisar envío sin confirmar', self.review_uncertain)
-        options.setMenu(menu)
-        template_row.addWidget(options)
         layout.addLayout(template_row)
 
         self.status = QLabel('Ingresá un pedido para comenzar.')
@@ -136,7 +128,7 @@ class DriverMessagesPage(QWidget):
         self.thread.finished.connect(self.worker.deleteLater); self.thread.finished.connect(self.thread.deleteLater); self.thread.finished.connect(self.clear_thread); self.thread.start()
 
     def clear_thread(self):
-        self.thread = None; self.worker = None; self.search.setEnabled(True); self.send.setEnabled(bool(self.drafts))
+        self.thread = None; self.worker = None; self.search.setEnabled(True); self.update_send_button()
         self.order_selected()
 
     def search_done(self, ok, rows, detail):
@@ -223,7 +215,7 @@ class DriverMessagesPage(QWidget):
         if problems:
             extra = '\n'.join(f'{entry}: {message}' for entry, message in problems)
             self.status.setText((self.status.text() + '\n' if self.drafts else '') + extra)
-        self.send.setEnabled(bool(self.drafts) and not self.thread)
+        self.update_send_button()
 
     def select_draft(self, index):
         self.current = index
@@ -241,6 +233,17 @@ class DriverMessagesPage(QWidget):
             draft = self.drafts[self.current]
             draft['texto'] = self.preview.toPlainText()
             self._message_edits[tuple(draft['guias'])] = draft['texto']
+        self.update_send_button()
+
+    def update_send_button(self):
+        ready = bool(self.drafts) and not self.thread
+        if ready:
+            from app.mensajes_choferes.service import normalize_phone
+            try:
+                ready = all(normalize_phone(item['telefono']) and item['texto'].strip() for item in self.drafts)
+            except ValueError:
+                ready = False
+        self.send.setEnabled(bool(ready))
 
     def confirm_send(self):
         if self.thread or not (0 <= self.current < len(self.drafts)):
@@ -250,23 +253,13 @@ class DriverMessagesPage(QWidget):
         if not text:
             QMessageBox.warning(self, 'Mensaje vacío', 'Completá el mensaje antes de abrir WhatsApp.')
             return
-        template = self.template_data[self.templates.currentIndex()]
-        if template.get('id') == 'entregado':
-            mismatched = [str(row.get('entrada', '')) for row in item['filas']
-                          if not row.get('error') and 'ENTREG' not in str(row.get('estado', '')).upper()]
-            if mismatched and QMessageBox.question(
-                self, 'Estado para revisar',
-                'Estos pedidos no figuran como entregados: ' + ', '.join(mismatched) + '. ¿Querés continuar?'
-            ) != QMessageBox.StandardButton.Yes:
-                return
-        # Run Playwright in a Python worker thread. The signal bridge stays
-        # owned by this page, avoiding premature QObject/QThread destruction.
         self._send_results = []
         self.driver_phone.setEnabled(False)
         self.search.setEnabled(False)
         self.send.setEnabled(False)
         self.templates.setEnabled(False)
-        self.worker = SendWorker([dict(draft) for draft in self.drafts], 'WhatsApp vinculado', parent=self)
+        import uuid
+        self.worker = SendWorker([dict(draft, id=uuid.uuid4().hex) for draft in self.drafts], 'WhatsApp vinculado', parent=self)
         self.worker.progress.connect(self.send_progress)
         self.worker.finished.connect(self.send_done)
         self.thread = threading.Thread(target=self.worker.run, name='smartpost-mensajes', daemon=True)
@@ -279,25 +272,36 @@ class DriverMessagesPage(QWidget):
         status = labels.get(result['status'], result['status'])
         reason = result.get('reason', '')
         self.status.setText(f"{item.get('chofer', '')}: {status}" + (f". {reason}" if reason else ''))
-        self._send_results.append((item.get('chofer', ''), status, reason))
+        if result['status'] != 'pending':
+            self._send_results.append((item.get('chofer', ''), status, reason))
 
     def send_done(self, ok, detail):
         self.thread = None
         self.search.setEnabled(True)
         self.templates.setEnabled(True)
         self.order_selected()
-        self.drafts = []
-        self.current = -1
-        self.preview.clear()
-        self.send.setEnabled(False)
         if not ok:
-            self.status.setText('No se pudo completar el envío. Revisá el historial antes de reintentar.')
+            self.status.setText('No se pudo completar el envío. Revisá el mensaje antes de reintentar.')
             QMessageBox.warning(self, 'Envío interrumpido', detail)
         elif self._send_results:
             self.status.setText('\n'.join(f"{name}: {status}" + (f". {reason}" if reason else '')
                                            for name, status, reason in self._send_results))
         else:
             self.status.setText('No se enviaron mensajes. Revisá la sesión de WhatsApp.')
+        if ok and self._send_results and all(status == 'Enviado' for _, status, _ in self._send_results):
+            self.drafts = []
+            self.current = -1
+            self.preview.clear()
+        elif ok and self._send_results:
+            sent_count = sum(1 for _, status, _ in self._send_results if status == 'Enviado')
+            if sent_count:
+                self.drafts = self.drafts[sent_count:]
+                self.list.clear()
+                for item in self.drafts:
+                    self.list.addItem(f"{item['chofer']} · {item['telefono']} · {len(item['guias'])} pedido(s)")
+                if self.drafts:
+                    self.list.setCurrentRow(0)
+        self.update_send_button()
 
     def review_uncertain(self):
         if self.thread:

@@ -39,4 +39,4 @@ If pythonw = "" Then
     MsgBox "Instala SmartPost con SmartPost_Instalador.exe para abrir la app directamente.", vbInformation, "SmartPost"
     WScript.Quit 1
 End If
-shell.Run Chr(34) & pythonw & Chr(34) & " " & Chr(34) & root & "\desktop.py" & Chr(34), 0, False
+shell.Run Chr(34) & pythonw & Chr(34) & " " & Chr(34) & root & "\desktop.py" & Chr(34), 1, False

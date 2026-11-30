@@ -54,6 +54,8 @@ $Pip = Join-Path $Venv "Scripts\pip.exe"
 Invoke-Checked $Python -m pip install --upgrade pip wheel
 Invoke-Checked $Python -m pip install -r (Join-Path $Root "packaging\requirements-build.txt")
 
+& (Join-Path $PSScriptRoot "prepare_whatsapp_bridge.ps1")
+
 $BrowserDir = Join-Path $Root "build\playwright-browsers"
 New-Item -ItemType Directory -Force -Path $BrowserDir | Out-Null
 $env:PLAYWRIGHT_BROWSERS_PATH = $BrowserDir
@@ -71,11 +73,14 @@ $env:SMARTPOST_DATA_DIR = Join-Path $Root "build\test-data"
 $env:SMARTPOST_WEB_PIN = "246810"
 $env:SMARTPOST_WEB_SESSION_SECRET = "ci-only-test-secret-0123456789012345678901234567890123456789"
 $env:QT_QPA_PLATFORM = "offscreen"
+$env:SMARTPOST_WA_TEST_ONLY = "1"
 $env:SMARTPOST_TEST_BROWSER = (& $Python -c "from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()")
 # Run Qt test modules in separate processes so native GUI teardown cannot
 # interfere with other modules or corrupt the exit status of the full suite.
 $QtTests = @(
     "tests/test_date_defaults.py",
+    "tests/test_whatsapp_settings.py",
+    "tests/test_denuncia_extension.py",
     "tests/test_mensajes_choferes.py",
     "tests/test_denuncias_buttons_v301.py",
     "tests/test_desktop_report_sellers.py",

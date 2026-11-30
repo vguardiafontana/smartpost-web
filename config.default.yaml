@@ -14,6 +14,7 @@ paths:
   state_db: runtime/state.sqlite3
   epresis_profile: runtime/profiles/epresis
   whatsapp_profile: runtime/profiles/whatsapp
+  whatsapp_baileys_profile: runtime/profiles/whatsapp-baileys
   reports: output/reportes
   raw_history: output/historico
   dry_run_reports: output/pruebas
@@ -89,6 +90,8 @@ busqueda_guias:
   distributor_search_path: /distribuidores/lista-distribuidores
   distributor_excel_path: /distribuidores/excelDistribuidores
 whatsapp:
+  engine: baileys
+  baileys_groups: {}
   browser: chromium
   headless: false
   auto_send: true

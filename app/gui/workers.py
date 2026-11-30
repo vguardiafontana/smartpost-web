@@ -75,9 +75,13 @@ class WhatsAppLoginWorker(QObject):
     @Slot()
     def run(self):
         try:
-            from app.delivery.whatsapp import login_only_gui
-            cfg = load_config()
-            asyncio.run(login_only_gui(cfg))
+            from app.delivery.gateway import operacion
+
+            async def link():
+                async with operacion(load_config(), motor="playwright") as wa:
+                    return await wa.vincular()
+
+            asyncio.run(link())
             self.finished.emit(True, "WhatsApp quedó vinculado correctamente.")
         except Exception:
             self.finished.emit(False, traceback.format_exc())
@@ -248,19 +252,26 @@ class WhatsAppArchiveToggleWorker(QObject):
     log_line = Signal(str)
     finished = Signal(bool, object, str)
 
-    def __init__(self, mode="auto"):
+    def __init__(self, mode="auto", *, permitir_playwright=False):
         super().__init__()
         self.mode = mode
+        self.permitir_playwright = permitir_playwright
 
     @Slot()
     def run(self):
         try:
-            from app.delivery.chat_archive import toggle_company_chats
+            from app.delivery.gateway import operacion
             cfg = load_config()
             run_id = datetime.now().strftime("whatsapp_chats_%Y%m%d_%H%M%S")
             handler = GuiLogHandler(self.log_line.emit)
             logger = setup_logging(resolve_path(cfg, "logs"), run_id, False, extra_handlers=[handler])
-            result = asyncio.run(toggle_company_chats(cfg, logger.getChild("WHATSAPP_CHATS"), mode=self.mode))
+
+            async def archive():
+                async with operacion(cfg) as wa:
+                    return await wa.archivar_desarchivar(modo=self.mode, logger=logger.getChild("WHATSAPP_CHATS"),
+                                                         permitir_playwright=self.permitir_playwright)
+
+            result = asyncio.run(archive())
             self.finished.emit(True, result, "")
         except Exception:
             self.finished.emit(False, {}, traceback.format_exc())

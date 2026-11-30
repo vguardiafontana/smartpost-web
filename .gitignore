@@ -4,3 +4,8 @@ __pycache__/
 runtime/
 output/
 *.pyc
+whatsapp_bridge/node_modules/
+build/
+dist/
+dist-installer/
+.build-venv/

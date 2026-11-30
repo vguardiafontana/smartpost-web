@@ -40,6 +40,27 @@ Name: "{autoprograms}\SmartPost - Guía rápida"; Filename: "{app}\docs\INSTRUCT
 Filename: "{app}\{#MyAppExeName}"; Description: "Abrir SmartPost"; Flags: nowait postinstall skipifsilent
 
 [Code]
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  SeedPath: String;
+  ResultCode: Integer;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    SeedPath := ExpandConstant('{src}\SmartPost_Configuracion.json');
+    if FileExists(SeedPath) then
+    begin
+      if not Exec(ExpandConstant('{app}\SmartPost.exe'),
+        '--importar-configuracion-inicial "' + SeedPath + '"', '', SW_HIDE,
+        ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+      begin
+        if not WizardSilent then
+          MsgBox('No pude cargar el archivo SmartPost_Configuracion.json. Revisalo antes de seguir.', mbError, MB_OK);
+      end;
+    end;
+  end;
+end;
+
 function ExcelRegistered(): Boolean;
 var
   Value: String;

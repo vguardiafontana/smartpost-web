@@ -174,6 +174,8 @@ def validate_config(cfg: dict[str, Any]) -> None:
             raise ConfigError(f"Falta la sección '{section}' en configuración")
 
 
+    if cfg["whatsapp"].get("engine", "playwright") not in {"playwright", "baileys"}:
+        raise ConfigError("Elegí un motor de WhatsApp válido en Configuración.")
     denuncias = cfg.get("denuncias") or {}
     if denuncias.get("enabled", True):
         if not str(denuncias.get("whatsapp_group", "")).strip():

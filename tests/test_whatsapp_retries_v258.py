@@ -10,8 +10,9 @@ def test_default_whatsapp_retry_settings_present():
 
 def test_delivery_has_pending_retry_pass_and_exact_guard():
     text = Path('app/delivery/whatsapp.py').read_text(encoding='utf-8')
-    assert 'pending_retry' in text
-    assert 'Reintentando %d envío(s) pendientes' in text
+    routing = Path('app/delivery/report_delivery.py').read_text(encoding='utf-8')
+    assert 'pending_retry' in routing
+    assert 'await attempt(job, 2)' in routing
     assert 'already_sent' in text
     assert 'No envío.' in text
 

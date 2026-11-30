@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DisconnectReason } from 'baileys';
+import { createEngine } from '../socket.mjs';
+import { openAuth } from '../auth.mjs';
+
+test('SQLite restaura buffers y claves de Baileys al reabrir', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'sp-wa-test-'));
+  try {
+    let auth = openAuth(folder);
+    await auth.state.keys.set({ tctoken: { id: { token: Buffer.from([1, 2]), timestamp: '1' } },
+      'lid-mapping': { id: 'lid' }, 'device-list': { id: ['1'] } });
+    auth.state.creds.registered = true;
+    auth.save();
+    auth.close();
+    auth = openAuth(folder);
+    assert.equal(auth.state.creds.registered, true);
+    assert.deepEqual((await auth.state.keys.get('tctoken', ['id'])).id.token, Buffer.from([1, 2]));
+    assert.deepEqual((await auth.state.keys.get('device-list', ['id'])).id, ['1']);
+    await auth.state.keys.set({ 'lid-mapping': { id: null } });
+    assert.equal((await auth.state.keys.get('lid-mapping', ['id'])).id, undefined);
+    auth.close();
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test('emite QR de prueba, recupera el socket y conserva el estado vinculado', async () => {
+  const events = [];
+  const sockets = [];
+  const creds = { registered: false };
+  let saved = 0;
+  const engine = createEngine('ignored', (name, data) => events.push([name, data]), {
+    authFactory: () => ({ state: { creds }, save: () => saved++, close() {} }),
+    socketFactory: () => {
+      const socket = { ev: new EventEmitter(), user: { id: '123:1@s.whatsapp.net' }, async end() {} };
+      sockets.push(socket);
+      return socket;
+    },
+  });
+  try {
+    await engine.link('t1');
+    sockets[0].ev.emit('connection.update', { qr: 'simulación' });
+    for (let i = 0; i < 100 && !events.some(([name]) => name === 'session.qr'); i++) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.ok(events.some(([name, data]) => name === 'session.qr' && data.attempt_id === 't1'));
+    sockets[0].ev.emit('creds.update', { registered: true });
+    sockets[0].ev.emit('connection.update', { connection: 'close',
+      lastDisconnect: { error: { output: { statusCode: DisconnectReason.restartRequired } } } });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(sockets.length, 2);
+    sockets[1].ev.emit('connection.update', { connection: 'open' });
+    assert.equal(engine.status().estado, 'vinculado');
+    assert.ok(saved >= 2);
+    await engine.cancel('t1');
+    assert.equal(engine.status().estado, 'vinculado');
+  } finally { await engine.close(); }
+});
+
+test('reconoce y restaura una sesión emparejada aunque registered siga en false', async () => {
+  const sockets = [];
+  const creds = { registered: false, me: { id: '123:1@s.whatsapp.net' }, account: {} };
+  const engine = createEngine('ignored', () => {}, {
+    authFactory: () => ({ state: { creds }, save() {}, close() {} }),
+    socketFactory: () => {
+      const socket = { ev: new EventEmitter(), user: { id: '123:1@s.whatsapp.net' }, async end() {} };
+      sockets.push(socket);
+      return socket;
+    },
+  });
+  try {
+    assert.equal(sockets.length, 1);
+    sockets[0].ev.emit('connection.update', { connection: 'open' });
+    assert.equal(engine.status().estado, 'vinculado');
+  } finally { await engine.close(); }
+});

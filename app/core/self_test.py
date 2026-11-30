@@ -72,6 +72,21 @@ def run_self_test(report_path: str) -> int:
                         await browser.close()
             asyncio.run(browser_check())
             result['checks']['bundled_chromium'] = True
+            from app.delivery.baileys_engine import BaileysEngine, cerrar_puente
+
+            async def bridge_check():
+                engine = BaileysEngine(cfg, fake=True)
+                client = await engine._client()
+                assert (await engine.estado()).estado == "sin_vincular"
+                assert (await engine.vincular(timeout_s=5)).estado == "vinculado"
+                cerrar_puente()
+                assert client.process.poll() == 0
+
+            try:
+                asyncio.run(bridge_check())
+            finally:
+                cerrar_puente()
+            result['checks']['bundled_whatsapp_bridge'] = True
             result['ok'] = True
     except Exception:
         result['error'] = traceback.format_exc()

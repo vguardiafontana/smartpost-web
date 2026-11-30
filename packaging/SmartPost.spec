@@ -23,6 +23,7 @@ datas = [
     (str(ROOT / "extension-denuncias"), "extension-denuncias"),
     (str(ROOT / "config.default.yaml"), "."),
     (str(BROWSERS), "playwright-browsers"),
+    (str(ROOT / "build" / "whatsapp_bridge"), "whatsapp_bridge"),
 ]
 # Playwright needs its Node driver at runtime. collect_data_files() does not reliably
 # preserve node.exe in a frozen Windows app, so bundle it explicitly.

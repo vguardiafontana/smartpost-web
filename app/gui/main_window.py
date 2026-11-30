@@ -26,6 +26,7 @@ from app.gui.cambio_estado_v2_page import CambioEstadoV2Page
 from app.gui.busqueda_guias_page import BusquedaGuiasPage
 from app.gui.visitas_fotos_page import VisitasFotosPage
 from app.gui.mensajes_choferes_page import DriverMessagesPage
+from app.gui.distribuidor_page import DistribuidorPage
 
 
 class MainWindow(QMainWindow):
@@ -70,7 +71,8 @@ class MainWindow(QMainWindow):
         self.nav_buttons = {}
         for key, text in (("home_page", "Inicio"), ("cambio_estado_v2_page", "Cambio de estado v2"), ("reports_page", "Reportes y Visitas"),
                           ("denuncias_page", "Denuncias"), ("busqueda_guias_page", "Búsqueda de guías"),
-                          ("visitas_fotos_page", "Visitas sin foto"), ("mensajes_choferes_page", "Mensajes a choferes")):
+                          ("visitas_fotos_page", "Visitas sin foto"), ("mensajes_choferes_page", "Mensajes a choferes"),
+                          ("distribuidor_page", "Distribuidor")):
             button = QPushButton(text); button.setObjectName("navButton"); button.setCheckable(True)
             button.clicked.connect(lambda checked=False, key=key: self._navigate(key))
             self.nav_buttons[key] = button; side.addWidget(button)
@@ -103,6 +105,9 @@ class MainWindow(QMainWindow):
         self.mensajes_choferes_page = DriverMessagesPage()
         self.mensajes_choferes_page.back_requested.connect(lambda: self.stack.setCurrentWidget(self.home_page))
         self.stack.addWidget(self.mensajes_choferes_page)
+        self.distribuidor_page = DistribuidorPage()
+        self.distribuidor_page.back_requested.connect(lambda: self.stack.setCurrentWidget(self.home_page))
+        self.stack.addWidget(self.distribuidor_page)
         self.stack.currentChanged.connect(self._sync_navigation)
         self._sync_navigation()
         self.statusBar().showMessage("Listo")
@@ -139,6 +144,7 @@ class MainWindow(QMainWindow):
             ("04", "Búsqueda de guías", "Encontrá envíos por guía, remito o guía agente y consultá sus datos.", "busqueda_guias_page"),
             ("05", "Visitas sin foto", "Detectá fotos pendientes según la cantidad de visitas de cada envío.", "visitas_fotos_page"),
             ("06", "Mensajes a choferes", "Prepará mensajes por pedido y revisalos antes de enviar.", "mensajes_choferes_page"),
+            ("07", "Distribuidor", "Buscá un distribuidor y escribile directamente.", "distribuidor_page"),
         )
         for index, (number, title, body, target) in enumerate(modules):
             card = self._module_card(title, body, "Abrir módulo", number)
@@ -194,10 +200,16 @@ class MainWindow(QMainWindow):
     def _toggle_whatsapp_archive(self, mode="auto"):
         if self.chat_thread is not None:
             return
+        from app.delivery.gateway import motor_elegido
+        from app.delivery.baileys_engine import detalle
+        use_legacy = motor_elegido(load_config()) == "baileys"
+        if use_legacy and QMessageBox.question(self, "Archivar / desarchivar",
+                                              detalle("ARCHIVE_WEB_REQUIRED")) != QMessageBox.Yes:
+            return
         self.archive_toggle_btn.setEnabled(False)
         self.statusBar().showMessage("Abriendo WhatsApp para archivar/desarchivar chats…")
         self.chat_thread = QThread(self)
-        self.chat_worker = WhatsAppArchiveToggleWorker(mode)
+        self.chat_worker = WhatsAppArchiveToggleWorker(mode, permitir_playwright=use_legacy)
         self.chat_worker.log_line.connect(self.statusBar().showMessage)
         self.chat_worker.moveToThread(self.chat_thread)
         self.chat_thread.started.connect(self.chat_worker.run)
@@ -335,6 +347,20 @@ class MainWindow(QMainWindow):
         if SettingsDialog(self).exec():self._load_sellers_table()
 
     def _login_whatsapp(self):
+        from app.delivery.gateway import motor_elegido
+
+        cfg = load_config()
+        if motor_elegido(cfg) == "baileys":
+            from app.gui.whatsapp_link_dialog import vincular_baileys
+
+            result, error = vincular_baileys(cfg, self)
+            if error:
+                QMessageBox.warning(self, "WhatsApp", error)
+            elif result and result.estado == "vinculado":
+                number = result.cuenta.split("@")[0][-4:] if result.cuenta and result.cuenta.endswith("@s.whatsapp.net") else ""
+                suffix = f" (terminación {number})" if number else ""
+                QMessageBox.information(self, "WhatsApp", "WhatsApp quedó vinculado" + suffix + ".")
+            return
         QMessageBox.information(self,"Vincular WhatsApp","Se abrirá una ventana de WhatsApp Web. Si aparece un QR, escanealo con el teléfono. SmartPost cerrará la ventana automáticamente cuando detecte que la sesión quedó vinculada.")
         self._set_busy(True);self.statusBar().showMessage("Esperando vinculación de WhatsApp…");self.thread=QThread(self);self.worker=WhatsAppLoginWorker();self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run);self.worker.finished.connect(self._login_finished);self.worker.finished.connect(self.thread.quit);self.thread.finished.connect(self.worker.deleteLater);self.thread.finished.connect(self.thread.deleteLater);self.thread.start()
@@ -348,7 +374,9 @@ class MainWindow(QMainWindow):
         cfg=load_config();folder=resolve_path(cfg,"reports");folder.mkdir(parents=True,exist_ok=True);QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     def closeEvent(self, event):
-        if any(thread.isRunning() for thread in self.findChildren(QThread)):
+        from app.delivery.gateway import hay_operacion_activa
+
+        if hay_operacion_activa() or any(thread.isRunning() for thread in self.findChildren(QThread)):
             QMessageBox.information(self, "Proceso en curso", "Esperá a que termine el proceso antes de cerrar SmartPost.")
             event.ignore()
             return

@@ -8,6 +8,7 @@ on:
       - 'desktop.py'
       - 'ABRIR_SMARTPOST.*'
       - 'packaging/**'
+      - 'whatsapp_bridge/**'
       - 'requirements.txt'
       - 'requirements-web.txt'
       - 'assets/**'

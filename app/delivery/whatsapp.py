@@ -7,13 +7,13 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
-from playwright.async_api import async_playwright, TimeoutError as PlaywrightTimeoutError
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
-from app.core.config import resolve_path, seller_map
+from app.core.config import resolve_path
 from app.core.models import RunContext
 from app.core.state import StateDB
 from app.core.utils import sha256_file
-from app.delivery.gateway import profile_session, enviar_archivo
+from app.delivery.gateway import profile_session
 
 def _title_locator(root, title: str):
     # Keep Unicode/emoji literal; only escape characters significant inside a
@@ -485,165 +485,7 @@ async def send_one(
     return result
 
 
-async def send_reports(
-    report_map: dict[str, Path],
-    cfg: dict,
-    state: StateDB,
-    run: RunContext,
-    logger,
-    visits_path: Path | None = None,
-    en_ruta_path: Path | None = None,
-) -> list[dict]:
-    wa_cfg = cfg.get("whatsapp", {})
-    settings = {
-        "whatsapp": {
-            "browser": wa_cfg.get("browser", "chromium"),
-            "attachment_caption": wa_cfg.get("attachment_caption", "Buenas noches, adjunto el reporte del día {date}."),
-        },
-        "performance": {"whatsapp": wa_cfg.get("performance", {})},
-    }
-    sellers = seller_map(cfg)
-    missing_groups = [s for s in report_map if not str(sellers.get(s, {}).get("whatsapp_group", "")).strip()]
-    if missing_groups:
-        raise RuntimeError("Faltan grupos de WhatsApp en config.yaml para: " + ", ".join(sorted(missing_groups)))
-    visits_cfg = cfg.get("visitas") or {}
-    visits_group = str(visits_cfg.get("whatsapp_group", "")).strip()
-    if (visits_path is not None or en_ruta_path is not None) and not visits_group:
-        raise RuntimeError("Falta configurar el grupo de WhatsApp para VISITAS.")
-
-    profile = resolve_path(cfg, "whatsapp_profile")
-    screenshots = resolve_path(cfg, "logs") / "whatsapp_screens"
-    auto_send = bool(wa_cfg.get("auto_send", True)) and not run.dry_run
-    results_by_seller: dict[str, dict] = {}
-    pending: list[tuple[str, Path, str]] = []
-
-    async with profile_session(cfg, visible=not bool(wa_cfg.get("headless", False))) as context:
-        try:
-            page = context.pages[0] if context.pages else await context.new_page()
-            await wait_until_logged_in(page)
-
-            # First pass: every seller gets a chance. Failures are queued, never
-            # allowed to interrupt the rest of the batch.
-            for seller, path in report_map.items():
-                path = Path(path)
-                group = str(sellers[seller]["whatsapp_group"]).strip()
-                try:
-                    res = await enviar_archivo(page, path, seller, group, auto_send, screenshots, settings, state, run)
-                    results_by_seller[seller] = res
-                    logger.info("[WHATSAPP] %-28s -> %s (%s)", seller, group, res["status"])
-                except Exception as exc:
-                    results_by_seller[seller] = {"status": "pending_retry", "seller": seller, "group": group, "file": path.name, "reason": str(exc), "attempt_round": 1}
-                    pending.append((seller, path, group))
-                    logger.warning("[WHATSAPP] PENDIENTE %s -> %s: %s", seller, group, exc)
-                    await _clear_chat_search(page)
-                between_ms = int(_wa_perf(settings, "between_sends_ms", 350))
-                if between_ms > 0:
-                    await page.wait_for_timeout(between_ms)
-
-            # Final pass: retry only the pending sellers. Already-sent reports
-            # are never touched again (and StateDB is an additional duplicate guard).
-            if pending:
-                retry_round_pause_ms = max(500, int(_wa_perf(settings, "pending_retry_pause_ms", 1800)))
-                logger.warning("[WHATSAPP] Reintentando %d envío(s) pendientes al final del lote.", len(pending))
-                await page.wait_for_timeout(retry_round_pause_ms)
-                for seller, path, group in pending:
-                    try:
-                        await _clear_chat_search(page)
-                        res = await enviar_archivo(page, path, seller, group, auto_send, screenshots, settings, state, run)
-                        res["retried"] = True
-                        results_by_seller[seller] = res
-                        logger.info("[WHATSAPP] REINTENTO OK %-20s -> %s (%s)", seller, group, res["status"])
-                    except Exception as exc:
-                        fail = {"status": "error", "seller": seller, "group": group, "file": path.name, "reason": str(exc), "retried": True, "attempt_round": 2}
-                        # Keep a diagnostic screenshot for the final failure only.
-                        try:
-                            screenshots.mkdir(parents=True, exist_ok=True)
-                            shot = screenshots / f"ERROR_{_safe_filename_component(seller)}_{datetime.now().strftime('%H%M%S')}.png"
-                            await page.screenshot(path=str(shot), full_page=False)
-                            fail["screenshot"] = str(shot)
-                        except Exception:
-                            pass
-                        results_by_seller[seller] = fail
-                        logger.error("[WHATSAPP] ERROR FINAL %s -> %s: %s", seller, group, exc)
-                    between_ms = int(_wa_perf(settings, "between_sends_ms", 350))
-                    if between_ms > 0:
-                        await page.wait_for_timeout(between_ms)
-
-            # VISITAS remains last so its existing close grace period continues
-            # to protect the final upload commit.
-            visits_result = None
-            if visits_path is not None:
-                try:
-                    res = await enviar_archivo(
-                        page,
-                        Path(visits_path),
-                        "VISITAS",
-                        visits_group,
-                        auto_send,
-                        screenshots,
-                        settings,
-                        state,
-                        run,
-                        message_template=str(visits_cfg.get("whatsapp_message", "")),
-                    )
-                    visits_result = res
-                    logger.info("[WHATSAPP] %-28s -> %s (%s)", "VISITAS", visits_group, res["status"])
-                    if auto_send and res.get("status") == "sent":
-                        final_delay_ms = int(_wa_perf(settings, "final_visitas_close_delay_ms", 5000))
-                        if final_delay_ms > 0:
-                            logger.info("[WHATSAPP] Esperando %.1fs antes de cerrar WhatsApp tras VISITAS.", final_delay_ms / 1000.0)
-                            await page.wait_for_timeout(final_delay_ms)
-                except Exception as exc:
-                    # One controlled retry for VISITAS too, without risking duplicates:
-                    # StateDB returns already_sent if the first click committed.
-                    logger.warning("[WHATSAPP] VISITAS pendiente; reintentando: %s", exc)
-                    try:
-                        await _clear_chat_search(page)
-                        await page.wait_for_timeout(max(500, int(_wa_perf(settings, "pending_retry_pause_ms", 1800))))
-                        res = await enviar_archivo(
-                            page, Path(visits_path), "VISITAS", visits_group, auto_send,
-                            screenshots, settings, state, run,
-                            message_template=str(visits_cfg.get("whatsapp_message", "")),
-                        )
-                        res["retried"] = True
-                        visits_result = res
-                        logger.info("[WHATSAPP] REINTENTO OK VISITAS -> %s (%s)", visits_group, res["status"])
-                    except Exception as exc2:
-                        visits_result = {"status": "error", "seller": "VISITAS", "group": visits_group, "file": Path(visits_path).name, "reason": str(exc2), "retried": True}
-                        logger.error("[WHATSAPP] ERROR FINAL VISITAS -> %s: %s", visits_group, exc2)
-
-            route_result = None
-            if en_ruta_path is not None:
-                for attempt in (1, 2):
-                    try:
-                        route_result = await enviar_archivo(page, Path(en_ruta_path), "SAMEDAY EN RUTA", visits_group,
-                                                      auto_send, screenshots, settings, state, run,
-                                                      message_template=str(visits_cfg.get("whatsapp_message", "")))
-                        if auto_send and route_result.get("status") == "sent":
-                            await page.wait_for_timeout(int(_wa_perf(settings, "final_visitas_close_delay_ms", 5000)))
-                        break
-                    except Exception as exc:
-                        logger.warning("[WHATSAPP] SAMEDAY EN RUTA intento %d falló: %s", attempt, exc)
-                        if attempt == 1:
-                            await _clear_chat_search(page)
-                            await page.wait_for_timeout(max(500, int(_wa_perf(settings, "pending_retry_pause_ms", 1800))))
-                        else:
-                            route_result = {"status": "error", "seller": "SAMEDAY EN RUTA", "group": visits_group,
-                                            "file": Path(en_ruta_path).name, "reason": str(exc), "retried": True}
-
-            results = [results_by_seller[s] for s in report_map if s in results_by_seller]
-            if route_result is not None:
-                results.append(route_result)
-            if visits_result is not None:
-                results.append(visits_result)
-
-            ok_statuses = {"sent", "already_sent", "preview_only"}
-            sent_n = sum(1 for x in results if x.get("status") in ok_statuses)
-            fail_n = len(results) - sent_n
-            logger.info("[WHATSAPP] Resumen final: %d correctos | %d pendientes/error.", sent_n, fail_n)
-            return results
-        finally:
-            pass
+from app.delivery.report_delivery import send_reports  # compatibilidad para imports existentes
 
 
 async def login_only_gui(cfg: dict, timeout_ms: int = 300000) -> None:

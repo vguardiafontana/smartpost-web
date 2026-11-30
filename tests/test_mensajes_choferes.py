@@ -49,7 +49,7 @@ def test_simulated_batch_journals_and_stops_after_uncertain_result(tmp_path, mon
     monkeypatch.setattr(whatsapp, 'wait_until_logged_in', AsyncMock())
     drafts, _ = prepare([row(), row('88888', '011 15 3456 7890', '99')], DEFAULT_TEMPLATES[0])
     state = StateDB(tmp_path / 'state.sqlite')
-    asyncio.run(send_batch({}, drafts, '+5491199999999', state))
+    asyncio.run(send_batch({'whatsapp': {'engine': 'playwright'}}, drafts, '+5491199999999', state))
     found = {r['id']: r['status'] for r in state.driver_history()}
     assert found[drafts[0]['id']] == 'unconfirmed'
     assert found[drafts[1]['id']] == 'pending'

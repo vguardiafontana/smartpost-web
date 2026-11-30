@@ -4,7 +4,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QTabWidget, QWidget, QFormLayout,
     QLineEdit, QTextEdit, QTableWidget, QTableWidgetItem, QHeaderView,
-    QCheckBox, QPushButton, QMessageBox, QLabel, QSpinBox
+    QCheckBox, QPushButton, QMessageBox, QLabel, QSpinBox, QComboBox, QFileDialog
 )
 
 from app.core.config import load_config, save_config
@@ -41,6 +41,25 @@ class SettingsDialog(QDialog):
         self.wa_headless = QCheckBox("Enviar en segundo plano")
         self.wa_headless.setChecked(bool(self.cfg.get("whatsapp", {}).get("headless", False)))
         wa_form.addRow(self.wa_headless)
+        self.wa_engine = QComboBox()
+        self.wa_engine.addItem("Baileys (sin navegador)", "baileys")
+        self.wa_engine.addItem("WhatsApp Web (compatibilidad)", "playwright")
+        self.wa_engine.setCurrentIndex(self.wa_engine.findData(self.cfg["whatsapp"].get("engine", "baileys")))
+        wa_form.addRow("Motor de WhatsApp:", self.wa_engine)
+        from app.gui.whatsapp_tools import bind_group, review_files, test_delivery
+
+        group_button = QPushButton("Elegir grupo de WhatsApp")
+        group_button.clicked.connect(lambda: bind_group(self, self.cfg))
+        wa_form.addRow(group_button)
+        review_button = QPushButton("Revisar envíos sin confirmar")
+        review_button.clicked.connect(lambda: review_files(self, self.cfg))
+        wa_form.addRow(review_button)
+        import os
+        if os.environ.get("SMARTPOST_WA_PILOT") == "1":
+            test_button = QPushButton("Probar WhatsApp")
+            test_button.clicked.connect(lambda: test_delivery(self, self.cfg, self.wa_engine.currentData()))
+            wa_form.addRow(test_button)
+        wa_form.addRow(QLabel("Archivar y desarchivar usa WhatsApp Web."))
         hint = QLabel("Usá {date} donde deba aparecer la fecha seleccionada, por ejemplo 18/09.")
         hint.setWordWrap(True); wa_form.addRow(hint)
         tabs.addTab(wa, "WhatsApp")
@@ -147,6 +166,9 @@ class SettingsDialog(QDialog):
         general = QWidget(); gf = QFormLayout(general)
         self.retention = QSpinBox(); self.retention.setRange(0, 3650); self.retention.setValue(int(self.cfg.get("app", {}).get("raw_retention_days", 30)))
         gf.addRow("Días de histórico de crudos:", self.retention)
+        export_button = QPushButton("Exportar configuración para otra PC")
+        export_button.clicked.connect(self._export_settings)
+        gf.addRow(export_button)
         tabs.addTab(general, "General")
 
         buttons = QHBoxLayout(); buttons.addStretch(1)
@@ -154,7 +176,28 @@ class SettingsDialog(QDialog):
         cancel.clicked.connect(self.reject); save.clicked.connect(self._save)
         buttons.addWidget(cancel); buttons.addWidget(save); root.addLayout(buttons)
 
+    def _export_settings(self):
+        from pathlib import Path
+        from app.core.config_transfer import export_settings, SEED_FILENAME
+
+        filename, _ = QFileDialog.getSaveFileName(self, "Exportar configuración",
+                                                  SEED_FILENAME, "Configuración (*.json)")
+        if not filename:
+            return
+        try:
+            export_settings(load_config(), Path(filename))
+        except (OSError, ValueError):
+            QMessageBox.warning(self, "Configuración", "No pude guardar la configuración en esa carpeta.")
+            return
+        QMessageBox.information(self, "Configuración", "Poné el archivo junto al instalador de SmartPost en la otra PC.")
+
     def _save(self):
+        from app.delivery.gateway import cerrar_servicio, hay_operacion_activa
+
+        if hay_operacion_activa():
+            QMessageBox.warning(self, "WhatsApp", "WhatsApp está ocupado. Esperá a que termine la operación.")
+            return
+        switching = self.wa_engine.currentData() != self.cfg["whatsapp"].get("engine", "baileys")
         message = self.message.text().strip()
         if "{date}" not in message:
             QMessageBox.warning(self, "Mensaje inválido", "El mensaje debe incluir {date} para usar la fecha seleccionada.")
@@ -162,7 +205,7 @@ class SettingsDialog(QDialog):
         user = self.user.text().strip()
         password = self.password.text()
         old_user, old_password = get_credentials()
-        if not user:
+        if not user and (password or old_user):
             QMessageBox.warning(self, "Falta usuario", "Ingresá el usuario de Epresis.")
             return
         if password:
@@ -261,7 +304,10 @@ class SettingsDialog(QDialog):
             seller["enabled"] = self.table.item(row, 0).checkState() == Qt.Checked
             seller["whatsapp_group"] = self.table.item(row, 2).text().strip()
         self.cfg["app"]["first_run_complete"] = True
+        self.cfg["whatsapp"]["engine"] = self.wa_engine.currentData()
         save_config(self.cfg)
+        if switching:
+            cerrar_servicio()
         self.accept()
 
     def _add_den_group(self):

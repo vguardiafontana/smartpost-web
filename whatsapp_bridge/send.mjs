@@ -1,0 +1,70 @@
+import { stat } from 'node:fs/promises';
+import { basename, isAbsolute } from 'node:path';
+import { generateMessageIDV2, jidNormalizedUser, WAMessageStatus } from 'baileys';
+import { ProtocolError } from './protocol.mjs';
+
+const mimeTypes = new Set([
+  'application/pdf', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-excel', 'image/png', 'image/jpeg',
+]);
+
+export async function send(socket, method, args, destination, event, messages, timeout = 30000) {
+  let content;
+  if (method === 'text.send') {
+    if (!args.texto.trim()) throw new ProtocolError('BAD_REQUEST');
+    content = { text: args.texto };
+  } else {
+    if (!isAbsolute(args.ruta) || basename(args.nombre) !== args.nombre || !mimeTypes.has(args.mime)) {
+      throw new ProtocolError('BAD_REQUEST');
+    }
+    const file = await stat(args.ruta).catch(() => null);
+    if (!file?.isFile() || file.size < 1 || file.size > 50 * 1024 * 1024) throw new ProtocolError('FILE_INVALID');
+    content = { document: { url: args.ruta }, fileName: args.nombre, mimetype: args.mime };
+    if (args.texto) content.caption = args.texto;
+  }
+  const id = generateMessageIDV2(socket.user.id);
+  const destinations = new Set([destination.jid, destination.alias].filter(Boolean).map(jidNormalizedUser));
+  let resolveAck;
+  const ack = new Promise(resolve => { resolveAck = resolve; });
+  const matches = key => key.id === id && key.fromMe === true &&
+    destinations.has(jidNormalizedUser(key.remoteJid));
+  const receive = updates => {
+    for (const { key, update } of updates) {
+      if (!matches(key)) continue;
+      if (update.status >= WAMessageStatus.SERVER_ACK) resolveAck(true);
+      if (update.status === WAMessageStatus.ERROR) resolveAck(false);
+    }
+  };
+  const receipt = updates => {
+    for (const item of updates) {
+      if (matches(item.key) && (item.receipt.receiptTimestamp > 0 || item.receipt.readTimestamp > 0)) {
+        resolveAck(true);
+      }
+    }
+  };
+  const closed = ({ connection }) => { if (connection === 'close') resolveAck(false); };
+  socket.ev.on('messages.update', receive);
+  socket.ev.on('message-receipt.update', receipt);
+  socket.ev.on('connection.update', closed);
+  let timer;
+  try {
+    event('send.dispatched', { id_envio: args.id_envio, reference: id });
+    const submitted = await socket.sendMessage(destination.jid, content, { messageId: id });
+    if (submitted?.key.id !== id) throw new Error('MESSAGE_ID_MISMATCH');
+    if (submitted.message) {
+      messages.set(id, { destinations, message: submitted.message });
+      if (messages.size > 100) messages.delete(messages.keys().next().value);
+    }
+    timer = setTimeout(() => resolveAck(false), timeout);
+    const confirmed = await ack;
+    if (confirmed) event('send.ack', { id_envio: args.id_envio, reference: id });
+    return { estado: confirmed ? 'sent' : 'unconfirmed', id_envio: args.id_envio, referencia: id };
+  } catch {
+    return { estado: 'unconfirmed', id_envio: args.id_envio, referencia: id };
+  } finally {
+    clearTimeout(timer);
+    socket.ev.off('messages.update', receive);
+    socket.ev.off('message-receipt.update', receipt);
+    socket.ev.off('connection.update', closed);
+  }
+}

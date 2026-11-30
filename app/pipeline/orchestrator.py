@@ -15,7 +15,7 @@ from app.core.state import StateDB
 from app.core.utils import zip_files
 from app.descarga.service import download_all
 from app.procesamiento.processor import process_batch
-from app.delivery.whatsapp import send_reports
+from app.delivery.report_delivery import send_reports
 from app.visitas.excel import convert_visits_csv_to_xlsx
 from app.visitas.service import download_visits
 

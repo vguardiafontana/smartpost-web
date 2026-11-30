@@ -1,0 +1,336 @@
+{
+  "format": "smartpost-settings",
+  "version": 1,
+  "settings": {
+    "app": {
+      "archive_raw": true,
+      "raw_retention_days": 30,
+      "keep_failed_workdir": true,
+      "first_run_complete": true
+    },
+    "sellers": [
+      {
+        "seller": "ENVIO PACK",
+        "enabled": true,
+        "cliente_id": 191,
+        "expected_empresa": "ENVIO PACK",
+        "search_terms": [
+          "ENVIO PACK",
+          "ENVIO"
+        ],
+        "aliases": [
+          "ENVIOPACK"
+        ],
+        "whatsapp_group": "ENVIO PACK// SMARTPOST",
+        "date_mode": "single_day"
+      },
+      {
+        "seller": "ZETABURGOS",
+        "enabled": true,
+        "cliente_id": 89,
+        "expected_empresa": "ZETABURGOS SRL",
+        "search_terms": [
+          "ZETABURGOS"
+        ],
+        "aliases": [
+          "ZETABURGOS SRL",
+          "ZETABURGOS S.R.L."
+        ],
+        "whatsapp_group": "Tienda objetos// Smart post",
+        "date_mode": "single_day"
+      },
+      {
+        "seller": "GIANGIU",
+        "enabled": true,
+        "cliente_id": 122,
+        "expected_empresa": "GIANGIU (XTCOMUNICACIONES)",
+        "search_terms": [
+          "GIANGIU",
+          "XTCOMUNICACIONES"
+        ],
+        "aliases": [
+          "GIANGIU (XTCOMUNICACIONES)",
+          "GIANGIU (XT COMUNICACIONES)",
+          "GIANGIU XTCOMUNICACIONES"
+        ],
+        "whatsapp_group": "Full// flex  // Smart <> GIANGIU",
+        "date_mode": "single_day"
+      },
+      {
+        "seller": "ENOTEK",
+        "enabled": true,
+        "cliente_id": 20,
+        "expected_empresa": "ONYX MEDIA S.A",
+        "search_terms": [
+          "ENOTEK",
+          "ONYX MEDIA"
+        ],
+        "aliases": [
+          "ONYX MEDIA S.A",
+          "ONYX MEDIA SA"
+        ],
+        "whatsapp_group": "Casos / enotek - smartpost",
+        "date_mode": "single_day"
+      },
+      {
+        "seller": "JAGUAR",
+        "enabled": true,
+        "cliente_id": 4,
+        "expected_empresa": "PRIMER ROUND SRL",
+        "search_terms": [
+          "JAGUAR",
+          "PRIMER ROUND"
+        ],
+        "aliases": [
+          "PRIMER ROUND SRL",
+          "PRIMER ROUND S.R.L.",
+          "PRIMER ROUND S R L"
+        ],
+        "whatsapp_group": "Jaguar / Smart",
+        "date_mode": "single_day"
+      },
+      {
+        "seller": "FARMALAND",
+        "enabled": true,
+        "cliente_id": 195,
+        "expected_empresa": "FARMALAND - NUTRISUPLE S.A.S.",
+        "search_terms": [
+          "FARMALAND",
+          "NUTRISUPLE"
+        ],
+        "aliases": [
+          "FARMALAND-NUTRISUPLE",
+          "FARMALAND NUTRISUPLE"
+        ],
+        "whatsapp_group": "SmartPost // Farmaland",
+        "date_mode": "single_day"
+      },
+      {
+        "seller": "ONECLICK",
+        "enabled": true,
+        "cliente_id": 199,
+        "expected_empresa": "ONECLICK ARGENTINO S.R.L.",
+        "search_terms": [
+          "ONECLICK",
+          "ONE CLICK"
+        ],
+        "aliases": [
+          "ONE CLICK"
+        ],
+        "whatsapp_group": "ONECLICK >< SMARTPOST",
+        "date_mode": "single_day"
+      },
+      {
+        "seller": "G-COMMERCE",
+        "enabled": true,
+        "cliente_id": 201,
+        "expected_empresa": "G-COMMERCE S.A.",
+        "search_terms": [
+          "G-COMMERCE",
+          "G COMMERCE"
+        ],
+        "aliases": [
+          "G-COMMERCE S.A.",
+          "G-COMMERCE SA",
+          "G COMMERCE S A"
+        ],
+        "whatsapp_group": "Gcommerce // Smart Post",
+        "date_mode": "single_day"
+      },
+      {
+        "seller": "PINTURERIAS MM / TIMARO",
+        "enabled": true,
+        "cliente_id": 207,
+        "expected_empresa": "PINTURERIAS MM TIMARO S.R.L",
+        "search_terms": [
+          "TIMARO",
+          "PINTURERIAS MM"
+        ],
+        "aliases": [
+          "PINTURERIAS MM - TIMARO",
+          "PINTURERIAS MM TIMARO S.R.L.",
+          "PINTURERIAS MM TIMARO SRL",
+          "PINTURERIA MM TIMARO"
+        ],
+        "whatsapp_group": "Pintureria MM/ SmartPost",
+        "date_mode": "single_day"
+      },
+      {
+        "seller": "TECNONUBEL",
+        "enabled": true,
+        "cliente_id": 210,
+        "expected_empresa": "TECNONUBEL - MARCELO FABIAN MAUCERI",
+        "search_terms": [
+          "TECNONUBEL"
+        ],
+        "aliases": [],
+        "whatsapp_group": "Tecnonubel/ SmartPost",
+        "date_mode": "single_day"
+      },
+      {
+        "seller": "CLASS",
+        "enabled": true,
+        "cliente_id": 211,
+        "expected_empresa": "CATACHULE S.A. - CLASS EXPRESS",
+        "search_terms": [
+          "CLASS"
+        ],
+        "aliases": [
+          "CATACHULE S.A. - CLASS EXPRESS",
+          "CATACHULE SA - CLASS EXPRESS"
+        ],
+        "whatsapp_group": "Class / SmartPost",
+        "date_mode": "single_day"
+      },
+      {
+        "seller": "PINTURERIAS SAN ANTONIO",
+        "enabled": true,
+        "cliente_id": 215,
+        "expected_empresa": "LUPATINI Y CIA SA - PINTURERIA SAN ANTONIO",
+        "search_terms": [
+          "PINTURERIA SAN ANTONIO",
+          "SAN ANTONIO",
+          "LUPATINI"
+        ],
+        "aliases": [
+          "PINTURERIA SAN ANTONIO",
+          "LUPATINI Y CIA SA - PINTURERIA SAN ANTONIO",
+          "LUPATINI Y CIA SA PINTURERIA SAN ANTONIO",
+          "LUPATINI Y CIA S.A. - PINTURERIA SAN ANTONIO",
+          "LUPATINI Y CIA"
+        ],
+        "whatsapp_group": "SmartPost // Pintureria San Antoni",
+        "date_mode": "single_day"
+      },
+      {
+        "seller": "PINTURERIA MILCOLORES",
+        "enabled": true,
+        "cliente_id": 217,
+        "expected_empresa": "PINTURERIA MILCOLORES",
+        "search_terms": [
+          "PINTURERIA MILCOLORES",
+          "MILCOLORES"
+        ],
+        "aliases": [
+          "PINTURERIAS MILCOLORES"
+        ],
+        "whatsapp_group": "Mil colores // SmartPost",
+        "date_mode": "single_day"
+      },
+      {
+        "seller": "APOLLO",
+        "enabled": false,
+        "cliente_id": 88,
+        "expected_empresa": "APOLLO SRL",
+        "search_terms": [
+          "APOLLO"
+        ],
+        "aliases": [
+          "APOLLO SRL",
+          "APOLLO S.R.L."
+        ],
+        "whatsapp_group": "Rainbow / APOLLO SRL / SMART POST",
+        "date_mode": "month_to_selected"
+      }
+    ],
+    "desktop_report_seller_overrides": [
+      {
+        "base": null,
+        "changes": {
+          "seller": "MEGATEN",
+          "enabled": true,
+          "expected_empresa": "MEGATEN S.A.",
+          "search_terms": [
+            "MEGATEN S.A."
+          ],
+          "aliases": [
+            "MEGATEN S.A"
+          ],
+          "whatsapp_group": "Megaten >< SmartPost",
+          "date_mode": "single_day",
+          "report_days": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "require_exact_client": true
+        },
+        "unset": []
+      }
+    ],
+    "whatsapp": {
+      "headless": false,
+      "auto_send": true,
+      "company_chat_list": "Smart Post",
+      "attachment_caption": "Buenas noches, adjunto el reporte del día {date}."
+    },
+    "visitas": {
+      "enabled": true,
+      "whatsapp_group": "CONSULTAS / Operación nocturna",
+      "whatsapp_message": "",
+      "filename": "VISITAS {date_short}.xlsx",
+      "estados": [
+        {
+          "id": 127,
+          "name": "1° VISITA"
+        },
+        {
+          "id": 119,
+          "name": "2° VISITA"
+        },
+        {
+          "id": 183,
+          "name": "3° VISITA"
+        },
+        {
+          "id": 48,
+          "name": "DIRECCIÓN INCORRECTA"
+        },
+        {
+          "id": 51,
+          "name": "RECHAZADO POR DESTINATARIO"
+        },
+        {
+          "id": 117,
+          "name": "REPROGRAMACIÓN"
+        },
+        {
+          "id": 63,
+          "name": "ZONA PELIGROSA - DIFICIL ACCESO"
+        }
+      ]
+    },
+    "denuncias": {
+      "enabled": true,
+      "whatsapp_group": "CONSULTAS / Operación nocturna",
+      "default_time": "21:00",
+      "seller_message_singular": "Buenas noches, lamentamos informar que el siguiente envío, remito {remito}, se encuentra en estado siniestrado. Adjuntamos la denuncia correspondiente.",
+      "seller_message_plural": "Buenas noches, lamentamos informar que los siguientes envíos se encuentran en estado siniestrado: {remitos} Adjuntamos la denuncia correspondiente.",
+      "seller_groups": []
+    },
+    "reportes": {
+      "create_zip": true,
+      "cache_enabled": true,
+      "saturday_sellers": [
+        "ZETABURGOS",
+        "GIANGIU",
+        "G-COMMERCE",
+        "PINTURERIAS MM / TIMARO",
+        "TECNONUBEL",
+        "CLASS",
+        "PINTURERIA MILCOLORES"
+      ],
+      "safety": {
+        "block_conflicting_duplicates": true,
+        "block_missing_critical_columns": true,
+        "block_formula_errors": true,
+        "block_structure_mismatch": true,
+        "block_unknown_service": false,
+        "block_ambiguous_state": false
+      }
+    }
+  }
+}
