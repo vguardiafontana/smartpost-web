@@ -55,3 +55,20 @@ def test_distribuidor_varios_resultados_requiere_eleccion():
     assert not page.send.isEnabled()
     page.results.setCurrentIndex(1)
     assert page.send.isEnabled()
+
+
+def test_numeros_distintos_exigen_eleccion_y_muestran_origen():
+    global _app
+    _app = QApplication.instance() or QApplication([])
+    from app.gui.distribuidor_page import DistribuidorPage
+    page = DistribuidorPage()
+    page.search_done([{'name': 'Ejemplo', 'dni': '30123456', 'phone': '011 15 2345 6789',
+        'phone_options': [{'numero': '011 15 2345 6789', 'origen': 'Teléfono · padrón de Epresis'},
+                          {'numero': '011 15 3456 7890', 'origen': 'Celular · padrón de Epresis'}]}], '')
+    page.message.setPlainText('Hola')
+    assert not page.send.isEnabled()
+    assert 'Teléfono' in page.phone_choice.itemText(1)
+    assert 'Celular' in page.phone_choice.itemText(2)
+    page.phone_choice.setCurrentIndex(2)
+    assert page.phone.text() == '011 15 3456 7890'
+    assert page.send.isEnabled()

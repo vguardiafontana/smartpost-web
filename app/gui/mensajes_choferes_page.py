@@ -82,6 +82,9 @@ class DriverMessagesPage(QWidget):
         layout.addWidget(self.orders)
         phone_row = QHBoxLayout()
         phone_row.addWidget(QLabel('WhatsApp del chofer:'))
+        self.phone_choice = QComboBox()
+        self.phone_choice.currentIndexChanged.connect(self.phone_choice_changed)
+        phone_row.addWidget(self.phone_choice, 1)
         self.driver_phone = QLineEdit()
         self.driver_phone.setPlaceholderText('Ingresá o corregí el número del chofer')
         self.driver_phone.setEnabled(False)
@@ -134,6 +137,11 @@ class DriverMessagesPage(QWidget):
     def search_done(self, ok, rows, detail):
         if not ok: self.status.setText('No se pudo realizar la búsqueda.'); QMessageBox.warning(self, 'Error', detail); return
         self.rows = list(rows)
+        for row in self.rows:
+            options = row.get('distribuidor_telefonos') or []
+            if len(options) > 1:
+                row['distribuidor_telefono'] = ''
+                row['telefono_fuente'] = 'Elegí Teléfono o Celular'
         self.orders.setRowCount(len(self.rows))
         for row_index, row in enumerate(self.rows):
             for column_index, (key, _, _) in enumerate(self.columns):
@@ -153,12 +161,40 @@ class DriverMessagesPage(QWidget):
     def order_selected(self):
         index = self.orders.currentRow()
         valid = 0 <= index < len(self.rows) and not self.rows[index].get('error')
+        self.phone_choice.blockSignals(True)
+        self.phone_choice.clear()
+        row = self.rows[index] if valid else {}
+        options = row.get('distribuidor_telefonos') or []
+        if len(options) > 1:
+            self.phone_choice.addItem('Elegí Teléfono o Celular', None)
+        for option in options:
+            self.phone_choice.addItem(f"{option['origen']}: {option['numero']}", option)
+        if not options:
+            self.phone_choice.addItem(row.get('telefono_fuente') or 'Ingresá un número', None)
+        current = str(row.get('distribuidor_telefono') or '')
+        selected = next((i for i in range(self.phone_choice.count())
+                         if (self.phone_choice.itemData(i) or {}).get('numero') == current), -1)
+        if selected >= 0:
+            self.phone_choice.setCurrentIndex(selected)
+        elif len(options) > 1:
+            self.phone_choice.setCurrentIndex(0)
+        self.phone_choice.setEnabled(valid and not self.thread and bool(options))
+        self.phone_choice.blockSignals(False)
         self.driver_phone.setEnabled(valid and not self.thread)
         self.driver_phone.blockSignals(True)
         self.driver_phone.setText(str(self.rows[index].get('distribuidor_telefono') or '') if valid else '')
         self.driver_phone.blockSignals(False)
 
-    def phone_changed(self, value):
+    def phone_choice_changed(self, _index):
+        option = self.phone_choice.currentData()
+        if option:
+            self.driver_phone.setText(option['numero'])
+            self.phone_changed(option['numero'], option['origen'])
+        elif self.phone_choice.count() > 1:
+            self.driver_phone.clear()
+            self.phone_changed('', 'Elegí Teléfono o Celular')
+
+    def phone_changed(self, value, origin='Ingresado manualmente'):
         index = self.orders.currentRow()
         if not (0 <= index < len(self.rows)):
             return
@@ -177,7 +213,15 @@ class DriverMessagesPage(QWidget):
             if guide_dni:
                 row['distribuidor_dni'] = guide_dni
         row['distribuidor_telefono'] = value.strip()
-        row['telefono_fuente'] = 'Ingresado manualmente'
+        row['telefono_fuente'] = origin
+        if origin == 'Ingresado manualmente':
+            self.phone_choice.blockSignals(True)
+            idx = self.phone_choice.findText('Ingresado manualmente')
+            if idx < 0:
+                self.phone_choice.addItem('Ingresado manualmente', None)
+                idx = self.phone_choice.count() - 1
+            self.phone_choice.setCurrentIndex(idx)
+            self.phone_choice.blockSignals(False)
         for column_index, (key, _, _) in enumerate(self.columns):
             if key in {'distribuidor_id', 'distribuidor_nombre', 'distribuidor_dni', 'distribuidor_telefono'}:
                 self.orders.item(index, column_index).setText(str(row.get(key) or ''))
@@ -255,6 +299,7 @@ class DriverMessagesPage(QWidget):
             return
         self._send_results = []
         self.driver_phone.setEnabled(False)
+        self.phone_choice.setEnabled(False)
         self.search.setEnabled(False)
         self.send.setEnabled(False)
         self.templates.setEnabled(False)

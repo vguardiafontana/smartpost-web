@@ -28,9 +28,11 @@ export async function resolveDestination(socket, destination) {
     contact.exists && /@(s\.whatsapp\.net|lid)$/.test(contact.jid));
   const jids = new Set(contacts.map(contact => jidNormalizedUser(contact.jid)));
   if (jids.size !== 1) throw new ProtocolError('CONTACT_NOT_FOUND');
-  const [pn] = jids;
+  const [resolved] = jids;
   const expected = valor.slice(1) + '@s.whatsapp.net';
-  if (pn.endsWith('@s.whatsapp.net') && pn !== expected) throw new ProtocolError('CONTACT_NOT_FOUND');
-  const lid = pn.endsWith('@lid') ? pn : await socket.signalRepository.lidMapping.getLIDForPN(pn);
-  return { jid: lid || pn, alias: lid ? pn : undefined, label: valor };
+  if (resolved.endsWith('@s.whatsapp.net') && resolved !== expected) throw new ProtocolError('CONTACT_NOT_FOUND');
+  // El número consultado es el destino del chat; el LID sólo sirve para
+  // correlacionar confirmaciones que lleguen con la identidad alternativa.
+  const lid = resolved.endsWith('@lid') ? resolved : await socket.signalRepository.lidMapping.getLIDForPN(expected);
+  return { jid: expected, alias: lid || undefined, label: valor };
 }

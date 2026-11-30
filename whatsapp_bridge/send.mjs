@@ -31,18 +31,18 @@ export async function send(socket, method, args, destination, event, messages, t
   const receive = updates => {
     for (const { key, update } of updates) {
       if (!matches(key)) continue;
-      if (update.status >= WAMessageStatus.SERVER_ACK) resolveAck(true);
-      if (update.status === WAMessageStatus.ERROR) resolveAck(false);
+      if (update.status >= WAMessageStatus.SERVER_ACK) resolveAck('sent');
+      if (update.status === WAMessageStatus.ERROR) resolveAck('SEND_ERROR');
     }
   };
   const receipt = updates => {
     for (const item of updates) {
       if (matches(item.key) && (item.receipt.receiptTimestamp > 0 || item.receipt.readTimestamp > 0)) {
-        resolveAck(true);
+        resolveAck('sent');
       }
     }
   };
-  const closed = ({ connection }) => { if (connection === 'close') resolveAck(false); };
+  const closed = ({ connection }) => { if (connection === 'close') resolveAck('CONNECTION_CLOSED'); };
   socket.ev.on('messages.update', receive);
   socket.ev.on('message-receipt.update', receipt);
   socket.ev.on('connection.update', closed);
@@ -55,12 +55,13 @@ export async function send(socket, method, args, destination, event, messages, t
       messages.set(id, { destinations, message: submitted.message });
       if (messages.size > 100) messages.delete(messages.keys().next().value);
     }
-    timer = setTimeout(() => resolveAck(false), timeout);
-    const confirmed = await ack;
-    if (confirmed) event('send.ack', { id_envio: args.id_envio, reference: id });
-    return { estado: confirmed ? 'sent' : 'unconfirmed', id_envio: args.id_envio, referencia: id };
+    timer = setTimeout(() => resolveAck('ACK_TIMEOUT'), timeout);
+    const outcome = await ack;
+    if (outcome === 'sent') event('send.ack', { id_envio: args.id_envio, reference: id });
+    return { estado: outcome === 'sent' ? 'sent' : 'unconfirmed', id_envio: args.id_envio,
+      referencia: id, ...(outcome === 'sent' ? {} : { codigo: outcome }) };
   } catch {
-    return { estado: 'unconfirmed', id_envio: args.id_envio, referencia: id };
+    return { estado: 'unconfirmed', id_envio: args.id_envio, referencia: id, codigo: 'SEND_ERROR' };
   } finally {
     clearTimeout(timer);
     socket.ev.off('messages.update', receive);

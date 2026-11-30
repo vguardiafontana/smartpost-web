@@ -8,6 +8,7 @@ from app.core.config import epresis_settings, resolve_path
 from app.descarga.auth import ensure_authenticated, extract_csrf_token
 from app.busqueda_guias.service import (_extract_distributor_rows, _extract_distributor_phone, _first,
                                          _download_distributor_excel_index)
+from app.mensajes_choferes.telefonos import opciones_telefono
 
 
 async def buscar_distribuidores(cfg, consulta):
@@ -56,7 +57,8 @@ async def buscar_distribuidores(cfg, consulta):
                     key = (name, dni, phone)
                     if (name or dni) and key not in seen:
                         seen.add(key)
-                        results.append({'name': name or 'Distribuidor', 'dni': dni, 'phone': phone})
+                        results.append({'name': name or 'Distribuidor', 'dni': dni, 'phone': phone,
+                            'phone_options': opciones_telefono(row.get('telefono'), row.get('celular'), 'grilla de Epresis', phone)})
             if api_error or any(not item['phone'] and item['dni'] for item in results):
                 directory = await _download_distributor_excel_index(page, context, settings, logger)
                 if api_error:
@@ -70,12 +72,14 @@ async def buscar_distribuidores(cfg, consulta):
                                    all(token in name.casefold() for token in tokens))
                         if matches:
                             results.append({'name': name or 'Distribuidor', 'dni': dni,
-                                            'phone': item.get('phone', '')})
+                                            'phone': item.get('phone', ''),
+                                            'phone_options': opciones_telefono(item.get('telefono'), item.get('celular'), 'padrón de Epresis', item.get('phone'))})
                 for item in results:
                     dni = re.sub(r'\D', '', item['dni'])
                     match = directory.get(dni) if dni else None
                     if not item['phone'] and match and not match.get('ambiguous'):
                         item['phone'] = match.get('phone', '')
+                        item['phone_options'] = opciones_telefono(match.get('telefono'), match.get('celular'), 'padrón de Epresis', item['phone'])
             return results
         finally:
             await context.close()

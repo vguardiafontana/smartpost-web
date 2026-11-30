@@ -24,6 +24,12 @@ TEXT = {
     "GROUP_CHANGED": "El grupo cambió de nombre o de cuenta. Revisá la selección en Configuración.",
     "ENGINE_MISSING": "Falta el componente de Baileys. Reinstalá SmartPost o elegí WhatsApp Web en Configuración.",
     "SEND_UNCONFIRMED": "No pude confirmar el envío. Revisá el chat antes de volver a enviarlo.",
+    "ACK_TIMEOUT": "WhatsApp no confirmó el envío a tiempo. Revisá el chat antes de volver a enviar.",
+    "CONNECTION_CLOSED": "WhatsApp se desconectó durante el envío. Revisá el chat antes de volver a enviar.",
+    "SEND_ERROR": "WhatsApp informó un error durante el envío. Revisá el chat antes de volver a enviar.",
+    "ENGINE_ERROR": "WhatsApp no pudo completar la operación. Cerrá SmartPost, volvé a abrirlo e intentá de nuevo. (Código: ENGINE_ERROR)",
+    "BRIDGE_CLOSED": "Se cerró la conexión con WhatsApp. Cerrá SmartPost y volvé a abrirlo. (Código: BRIDGE_CLOSED)",
+    "BRIDGE_TIMEOUT": "WhatsApp tardó demasiado en responder. Revisá la conexión y volvé a intentar. (Código: BRIDGE_TIMEOUT)",
     "ARCHIVE_WEB_REQUIRED": "Para archivar o desarchivar, SmartPost necesita abrir WhatsApp Web. ¿Querés continuar?",
     "AUTH_STORAGE": "No pude guardar la sesión de WhatsApp. Revisá los permisos de la carpeta de SmartPost.",
     "FILE_INVALID": "El archivo está vacío, no se puede leer o supera los 50 MB.",
@@ -35,7 +41,9 @@ TEXT = {
 
 
 def detalle(code):
-    return TEXT.get(code, "No se pudo completar la operación de WhatsApp. Volvé a intentar.")
+    import re
+    safe_code = code if isinstance(code, str) and re.fullmatch(r'[A-Z_]{1,40}', code) else 'DESCONOCIDO'
+    return TEXT.get(code, f"No pude completar la operación de WhatsApp. (Código: {safe_code})")
 
 
 class WhatsAppError(RuntimeError):
@@ -178,9 +186,10 @@ class BaileysEngine:
             return Resultado("unconfirmed", id_envio, codigo="SEND_UNCONFIRMED",
                              detalle=detalle("SEND_UNCONFIRMED"))
         status = raw["estado"]
+        code = raw.get("codigo") or "SEND_UNCONFIRMED"
         return Resultado(status, id_envio, raw.get("referencia"),
-                         "SEND_UNCONFIRMED" if status == "unconfirmed" else None,
-                         detalle("SEND_UNCONFIRMED") if status == "unconfirmed" else "")
+                         code if status == "unconfirmed" else None,
+                         detalle(code) if status == "unconfirmed" else "")
 
     async def enviar_texto(self, destino, texto, *, id_envio, antes_de_enviar):
         antes_de_enviar()

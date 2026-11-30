@@ -313,17 +313,15 @@ async def _scrape_distributor_show(page, url: str, timeout_ms: int) -> dict[str,
         }"""
     )
     merged = {**{str(k): str(v) for k, v in (labeled or {}).items()}, **{str(k): str(v) for k, v in (extra or {}).items()}}
-    phone = _first(
-        _pick_labeled(merged, "Teléfono", "Telefono", "Tel."),
-        _pick_labeled(merged, "Celular", "Móvil", "Movil"),
-        merged.get("telefono"), merged.get("celular"),
-    )
+    telefono = _first(_pick_labeled(merged, "Teléfono", "Telefono", "Tel."), merged.get("telefono"))
+    celular = _first(_pick_labeled(merged, "Celular", "Móvil", "Movil"), merged.get("celular"))
+    phone = _first(telefono, celular)
     dni = _first(_pick_labeled(merged, "DNI", "Documento"), merged.get("dni"))
     name = " ".join(x for x in [
         _first(_pick_labeled(merged, "Nombre"), merged.get("nombre")),
         _first(_pick_labeled(merged, "Apellido"), merged.get("apellido")),
     ] if x).strip()
-    return {"phone": phone, "dni": dni, "name": name}
+    return {"phone": phone, "telefono": telefono, "celular": celular, "dni": dni, "name": name}
 
 
 def _deep_values(obj: Any, *names: str) -> list[Any]:
@@ -754,7 +752,8 @@ async def _search_distributor(context, page, settings: dict, csrf: str, distribu
                 ui_phone = _first(ui_row.get("telefono"), ui_row.get("celular"))
                 ui_name = " ".join(x for x in [_s(ui_row.get("nombre")), _s(ui_row.get("apellido"))] if x).strip() or name
                 if ui_phone:
-                    return {"dni": _first(ui_row.get("dni"), dni), "name": ui_name, "phone": ui_phone}
+                    return {"dni": _first(ui_row.get("dni"), dni), "name": ui_name, "phone": ui_phone,
+                            "telefono": _s(ui_row.get("telefono")), "celular": _s(ui_row.get("celular"))}
                 rows = [ui_row]
         if not rows:
             return {"dni": dni, "name": name, "phone": ""}
@@ -809,7 +808,8 @@ async def _search_distributor(context, page, settings: dict, csrf: str, distribu
 
         if not phone:
             logger.warning("[BUSQUEDA] Distribuidor encontrado sin teléfono/celular: %s", distributor_text)
-        return {"dni": rdni, "name": rname, "phone": phone}
+        return {"dni": rdni, "name": rname, "phone": phone,
+                "telefono": _s(row.get("telefono")), "celular": _s(row.get("celular"))}
     except Exception as exc:
         logger.warning("[BUSQUEDA] No pude enriquecer distribuidor %s: %s", distributor_text, exc)
         return {"dni": dni, "name": name, "phone": ""}
@@ -1101,12 +1101,16 @@ async def search_shipments(cfg: dict, identifiers: list[str], logger) -> list[di
                             "dni": direct_dist.get("dni") or parsed_dni,
                             "name": direct_dist.get("name") or distributor_ref.get("name") or parsed_name,
                             "phone": direct_dist.get("phone", ""),
+                            "telefono": direct_dist.get("telefono", ""),
+                            "celular": direct_dist.get("celular", ""),
                         }
                     elif excel_dist and not excel_dist.get('ambiguous'):
                         dist = {
                             "dni": excel_dist.get("dni", parsed_dni),
                             "name": excel_dist.get("name", parsed_name),
                             "phone": excel_dist.get("phone", ""),
+                            "telefono": excel_dist.get("telefono", ""),
+                            "celular": excel_dist.get("celular", ""),
                         }
                     elif excel_dist.get('ambiguous'):
                         dist = {'dni': parsed_dni, 'name': parsed_name, 'phone': ''}
@@ -1125,6 +1129,9 @@ async def search_shipments(cfg: dict, identifiers: list[str], logger) -> list[di
                     details["distribuidor_telefono"] = dist.get("phone", "")
                     details["telefono_fuente"] = ("ficha del distribuidor" if direct_dist.get("phone") else
                                                      "padrón por DNI" if excel_dist else "búsqueda de distribuidores")
+                    from app.mensajes_choferes.telefonos import opciones_telefono
+                    details["distribuidor_telefonos"] = opciones_telefono(
+                        dist.get("telefono"), dist.get("celular"), details["telefono_fuente"], dist.get("phone"))
                     exact_excel_match = _exact_registry_identity(dni_key, excel_dist)
                     details["chofer_verificado"] = bool(
                         (direct_dist.get("phone") and distributor_ref.get("id")) or exact_excel_match

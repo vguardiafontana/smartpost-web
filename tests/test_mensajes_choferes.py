@@ -27,6 +27,27 @@ def test_argentine_phone_and_grouping_do_not_use_buyer_number():
     assert 'DATOS DEL COMPRADOR' not in drafts[0]['texto']
 
 
+def test_chofer_con_dos_numeros_debe_elegir(monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    from app.gui.mensajes_choferes_page import DriverMessagesPage
+    import app.gui.mensajes_choferes_page as module
+    global _qt_app
+    _qt_app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(module, 'load_config', lambda: {})
+    item = row()
+    item['distribuidor_telefonos'] = [
+        {'numero': '011 15 2345 6789', 'origen': 'Teléfono · ficha del distribuidor'},
+        {'numero': '011 15 3456 7890', 'origen': 'Celular · ficha del distribuidor'},
+    ]
+    page = DriverMessagesPage()
+    page.search_done(True, [item], '')
+    assert not page.send.isEnabled()
+    page.phone_choice.setCurrentIndex(2)
+    assert page.driver_phone.text() == '011 15 3456 7890'
+    assert page.rows[0]['telefono_fuente'] == 'Celular · ficha del distribuidor'
+    assert page.send.isEnabled()
+
+
 def test_missing_identity_and_unsafe_variables_are_rejected():
     entry = row(); entry['chofer_verificado'] = False
     drafts, errors = prepare([entry], DEFAULT_TEMPLATES[0])

@@ -48,9 +48,12 @@ class DistribuidorPage(QWidget):
         self.search_button.clicked.connect(self.search); layout.addWidget(self.search_button)
         layout.addWidget(QLabel('Distribuidor encontrado'))
         self.results = QComboBox(); self.results.currentIndexChanged.connect(self.selected); layout.addWidget(self.results)
+        layout.addWidget(QLabel('Origen del número'))
+        self.phone_choice = QComboBox(); self.phone_choice.currentIndexChanged.connect(self.phone_choice_changed)
+        layout.addWidget(self.phone_choice)
         layout.addWidget(QLabel('Teléfono del distribuidor'))
         self.phone = QLineEdit(); self.phone.setPlaceholderText('Ingresá o corregí el número')
-        self.phone.textChanged.connect(self.update_button); layout.addWidget(self.phone)
+        self.phone.textChanged.connect(self.update_button); self.phone.textEdited.connect(self.phone_edited); layout.addWidget(self.phone)
         layout.addWidget(QLabel('Mensaje'))
         self.message = QTextEdit(); self.message.setPlaceholderText('Escribí el mensaje que querés enviar')
         self.message.textChanged.connect(self.update_button); layout.addWidget(self.message, 1)
@@ -89,8 +92,35 @@ class DistribuidorPage(QWidget):
 
     def selected(self, *_):
         row = self.results.currentData()
-        self.phone.setText(row.get('phone', '') if row else '')
+        options = (row or {}).get('phone_options') or []
+        if row and not options and row.get('phone'):
+            options = [{'numero': row['phone'], 'origen': 'Número · Epresis'}]
+        self.phone_choice.blockSignals(True)
+        self.phone_choice.clear()
+        if len(options) > 1:
+            self.phone_choice.addItem('Elegí Teléfono o Celular', None)
+        for option in options:
+            self.phone_choice.addItem(f"{option['origen']}: {option['numero']}", option)
+        if not options:
+            self.phone_choice.addItem('Ingresá un número', None)
+        self.phone_choice.blockSignals(False)
+        self.phone_choice.setEnabled(bool(row and options))
+        self.phone.setText(options[0]['numero'] if len(options) == 1 else '')
         self.update_button()
+
+    def phone_choice_changed(self, _index):
+        option = self.phone_choice.currentData()
+        self.phone.setText(option['numero'] if option else '')
+        self.update_button()
+
+    def phone_edited(self, _value):
+        self.phone_choice.blockSignals(True)
+        idx = self.phone_choice.findText('Ingresado manualmente')
+        if idx < 0:
+            self.phone_choice.addItem('Ingresado manualmente', None)
+            idx = self.phone_choice.count() - 1
+        self.phone_choice.setCurrentIndex(idx)
+        self.phone_choice.blockSignals(False)
 
     def send_message(self):
         if not self.send.isEnabled():
@@ -103,7 +133,7 @@ class DistribuidorPage(QWidget):
         self.worker.progress.connect(self.progress)
         self.worker.finished.connect(self.finished)
         self.search_button.setEnabled(False); self.query.setEnabled(False); self.results.setEnabled(False)
-        self.phone.setEnabled(False); self.message.setEnabled(False)
+        self.phone.setEnabled(False); self.phone_choice.setEnabled(False); self.message.setEnabled(False)
         self.status.setText('Enviando mensaje…')
         self.thread = threading.Thread(target=self.worker.run, daemon=True)
         self.thread.start(); self.update_button()
@@ -117,6 +147,7 @@ class DistribuidorPage(QWidget):
         self.thread = None
         for widget in (self.search_button, self.query, self.results, self.phone, self.message):
             widget.setEnabled(True)
+        self.phone_choice.setEnabled(self.phone_choice.count() > 0)
         result = getattr(self, 'last_result', {})
         status = result.get('status')
         if not ok:
