@@ -116,7 +116,10 @@ Write-Host "Playwright Node empaquetado OK -> $BundledNode"
 $SmokeReport = Join-Path $Root "build\frozen-self-test.json"
 $AppProcess = Start-Process -FilePath (Join-Path $Root "dist\SmartPost\SmartPost.exe") -ArgumentList @("--self-test", ('"' + $SmokeReport + '"')) -WindowStyle Hidden -PassThru
 if (-not $AppProcess.WaitForExit(120000)) { $AppProcess.Kill(); throw "El ejecutable no terminó su prueba de arranque." }
-if ($AppProcess.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $SmokeReport)) { throw "Falló la prueba del ejecutable empaquetado." }
+if ($AppProcess.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $SmokeReport)) {
+    $detail = if (Test-Path -LiteralPath $SmokeReport) { Get-Content -LiteralPath $SmokeReport -Raw } else { "No se generó el informe de diagnóstico." }
+    throw "Falló la prueba del ejecutable empaquetado: $detail"
+}
 $SmokeResult = Get-Content -LiteralPath $SmokeReport -Raw | ConvertFrom-Json
 if (-not $SmokeResult.ok) { throw "El ejecutable empaquetado no pasó la validación: $($SmokeResult.error)" }
 

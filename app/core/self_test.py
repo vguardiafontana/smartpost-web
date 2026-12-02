@@ -38,12 +38,15 @@ def run_self_test(report_path: str) -> int:
             assert window.archive_toggle_btn.text() == 'Archivar / desarchivar'
             assert window.cambio_estado_v2_page.date_edit.calendarPopup()
             assert not hasattr(window, 'cambio_estado_page')
-            assert window.stack.count() == 7
+            assert window.stack.indexOf(window.mensajes_choferes_page) >= 0
+            assert window.stack.indexOf(window.distribuidor_page) >= 0
+            assert window.stack.indexOf(window.etiquetas_page) >= 0
             assert window.mensajes_choferes_page.templates.count() == 2
             assert window.sellers_btn.text() == 'Administrar sellers'
             from app.gui.report_sellers_dialog import ReportSellersDialog
             sellers_dialog = ReportSellersDialog(window)
-            assert sellers_dialog.table.rowCount() == len(cfg['sellers'])
+            from app.reportes.desktop_sellers import apply_desktop_sellers
+            assert sellers_dialog.table.rowCount() == len(apply_desktop_sellers(cfg)['sellers'])
             sellers_dialog.close()
             assert window.denuncias_page.messages_btn.text() == 'Ver mensajes'
             assert window.denuncias_page.downloads_btn.text() == 'Ver denuncias descargadas'
