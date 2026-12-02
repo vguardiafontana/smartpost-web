@@ -128,7 +128,7 @@ class Bridge:
         return await self.call("hello", {
             "mode": "fake" if self.fake else "live",
             "session_dir": str(self.session_dir), "app_pid": os.getpid(),
-        }, timeout=5)
+        }, timeout=15)
 
     def close(self):
         try:

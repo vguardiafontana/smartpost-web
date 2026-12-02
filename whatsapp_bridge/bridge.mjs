@@ -44,8 +44,20 @@ async function dispatch({ method, params }) {
         (process.env.SMARTPOST_WA_TEST_ONLY === '1' && params.mode !== 'fake')) {
       throw new ProtocolError('BAD_REQUEST');
     }
-    engine = params.mode === 'fake' ? fakeEngine() :
-      await (await import('./socket.mjs')).createEngine(params.session_dir, event);
+    if (params.mode === 'fake') {
+      engine = fakeEngine();
+    } else {
+      // La versión incluida en Baileys puede quedar vieja y WhatsApp devuelve 405.
+      // Consultamos el dato oficial antes de iniciar, sin registrar la sesión ni el QR.
+      const { fetchLatestWaWebVersion } = await import('baileys');
+      let version;
+      try {
+        const latest = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(6000) });
+        if (latest.isLatest && Array.isArray(latest.version) && latest.version.length === 3 &&
+            latest.version.every(Number.isSafeInteger)) version = latest.version;
+      } catch { /* Baileys usará su versión incorporada si falla la consulta. */ }
+      engine = (await import('./socket.mjs')).createEngine(params.session_dir, event, { version });
+    }
     return { protocol: 1, node_version: process.versions.node, baileys_version: '7.0.0-rc14' };
   }
   if (!engine) throw new ProtocolError('BAD_REQUEST');

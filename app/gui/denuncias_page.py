@@ -19,7 +19,7 @@ from app.gui.date_defaults import follow_business_date
 from app.core.config import load_config, resolve_path
 from app.denuncias.narratives import ShipmentLine, generate_unknown_circumstances
 from app.denuncias.input_parser import parse_identifiers
-from app.denuncias.history import downloaded_reports
+from app.denuncias.history import downloaded_reports, messages_for_shipments
 from app.gui.denuncias_messages_dialog import DenunciasMessagesDialog
 from app.gui.error_dialog import ErrorDialog
 from app.gui.workers import DenunciasLookupWorker, DenunciasSubmitWorker
@@ -36,6 +36,8 @@ class DenunciasPage(QWidget):
         self.submit_worker = None
         self.shipments: list[dict] = []
         self._latest_denuncia = None
+        self._prepared_denuncia = None
+        self._lookup_queries = []
         self._extension_shipments = None
         self._extension_transfer = None
         self._pending_submit: bool | None = None
@@ -64,7 +66,7 @@ class DenunciasPage(QWidget):
         root.addLayout(top)
         actions = QHBoxLayout()
         self.messages_btn = QPushButton('Ver mensajes')
-        self.messages_btn.setToolTip('Mensajes por seller de la última denuncia finalizada.')
+        self.messages_btn.setToolTip('Mensajes por seller de los pedidos buscados, sin esperar al PDF.')
         self.messages_btn.clicked.connect(self._open_messages)
         self.downloads_btn = QPushButton('Ver denuncias descargadas')
         self.downloads_btn.setToolTip('Abre la carpeta con todos los PDF en el Explorador de Windows.')
@@ -189,6 +191,21 @@ class DenunciasPage(QWidget):
             QMessageBox.warning(self, 'Carpeta de denuncias', 'No pude abrir la carpeta de denuncias. Volvé a intentarlo.')
 
     def _open_messages(self):
+        if self._prepared_denuncia is not None:
+            desired = [entry['query'] for entry in self._entries()]
+            if desired != self._prepared_denuncia['queries']:
+                QMessageBox.information(self, 'Mensajes de la denuncia',
+                    'Cambiaste los pedidos. Tocá “Buscar y revisar datos” para actualizar los mensajes.')
+                return
+            if self._prepared_denuncia.get('error'):
+                QMessageBox.warning(self, 'Mensajes de la denuncia', self._prepared_denuncia['error'])
+                return
+            if not self._prepared_denuncia['sellers']:
+                QMessageBox.information(self, 'Mensajes de la denuncia',
+                    'No hay mensajes para estos pedidos. Revisá que Epresis haya encontrado la guía, el seller y el remito.')
+                return
+            DenunciasMessagesDialog(self._prepared_denuncia, self).exec()
+            return
         if self._latest_denuncia is None:
             # Recover the latest downloaded complaint after restarting the app.
             # No file picker: this action always refers to one completed complaint.
@@ -199,12 +216,12 @@ class DenunciasPage(QWidget):
             if entries:
                 self._latest_denuncia = entries[0]
         if not self._latest_denuncia or not self._latest_denuncia.get('sellers'):
-            QMessageBox.information(self, 'Mensajes de la denuncia', 'Todavía no hay mensajes guardados para la última denuncia. Estarán disponibles cuando finalices una denuncia desde SmartPost.')
+            QMessageBox.information(self, 'Mensajes de la denuncia', 'Buscá los pedidos para preparar los mensajes por seller.')
             return
         DenunciasMessagesDialog(self._latest_denuncia, self).exec()
 
     def _clear_all(self):
-        self.bulk_input.clear(); self.shipments = []; self.table.setRowCount(0); self.narrative.clear(); self.logs.clear()
+        self.bulk_input.clear(); self.shipments = []; self._prepared_denuncia = None; self._lookup_queries = []; self.table.setRowCount(0); self.narrative.clear(); self.logs.clear()
 
     def _entries(self):
         return [{"query": value, "seller": ""} for value in parse_identifiers(self.bulk_input.toPlainText())]
@@ -236,6 +253,9 @@ class DenunciasPage(QWidget):
         if not entries:
             QMessageBox.warning(self, "Faltan pedidos", "Pegá al menos un número de guía, remito o Guía Agente.")
             return
+        self._lookup_queries = [entry['query'] for entry in entries]
+        self._prepared_denuncia = {'filename': 'Pedidos buscados', 'prepared': True,
+                                    'queries': list(self._lookup_queries), 'sellers': []}
         self.logs.clear(); self._set_busy(True)
         self.logs.append(f"Detecté {len(entries)} identificador(es). Buscando cada uno como guía, remito o Guía Agente…")
         self.lookup_thread = QThread(self)
@@ -255,6 +275,16 @@ class DenunciasPage(QWidget):
             self._pending_submit = None
             ErrorDialog(detail, self).exec(); return
         self.shipments = list(shipments or [])
+        resolved = [item for item in self.shipments if item.get('guia') and item.get('seller') and item.get('remito')]
+        try:
+            seller_messages = messages_for_shipments(resolved, load_config())
+            messages_error = ''
+        except (ValueError, KeyError, IndexError) as exc:
+            seller_messages = []
+            messages_error = f'No pude preparar los mensajes. Revisá las plantillas de Denuncias en Configuración: {exc}'
+        self._prepared_denuncia = {'filename': 'Pedidos buscados', 'prepared': True,
+                                    'queries': list(self._lookup_queries or [str(item.get('query') or '') for item in self.shipments]),
+                                    'sellers': seller_messages, 'error': messages_error}
         self.table.setRowCount(len(self.shipments))
         unresolved = []
         for r, s in enumerate(self.shipments):

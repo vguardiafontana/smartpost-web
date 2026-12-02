@@ -1,0 +1,61 @@
+"""Prueba local de formulario y PNG; no conecta con Epresis."""
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from app.etiquetas.service import _crear_una
+
+
+@unittest.skipUnless(os.environ.get('SMARTPOST_TEST_CHROMIUM'), 'Chromium de prueba no configurado')
+class EtiquetasBrowserTest(unittest.IsolatedAsyncioTestCase):
+    async def test_creacion_simulada_y_png(self):
+        from playwright.async_api import async_playwright
+        html = '''<meta name="csrf-token" content="simulado"><form>
+        <select name="cliente_id" onchange="document.querySelector('[name=sender_cp]').value='1019'"><option value="">Cliente</option></select>
+        <input name="sender_cp"><input name="rto_cliente"><input name="apellido_nombre"><input name="calle">
+        <input name="altura"><input name="piso"><input name="dpto"><input name="provincia"><input name="localidad">
+        <input name="cp"><input name="celular"><input name="email"><input name="empresa"><input name="tipo_doc">
+        <input name="documento"><input name="cuit"><input name="other_info"><select name="servicio_id"><option value="10">FLEX</option></select>
+        <input name="bulto[]"><input name="peso[]"><input name="bultos_reales"><input name="total_bultos" value="1">
+        <input name="total_peso" value="1"><input name="totalFlete" value="1">
+        <button type="button" onclick="fetch('/guias/store_multiitems',{method:'POST'} )">GUARDAR</button></form>'''
+        label = '''<body><div style="width:260px;height:380px;border:1px solid black">
+        REMITENTE<br>DESTINATARIO<br><svg width="160" height="50"><text x="0" y="20">12345</text></svg><canvas width="80" height="80"></canvas></div></body>'''
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(executable_path=os.environ['SMARTPOST_TEST_CHROMIUM'])
+            context = await browser.new_context(device_scale_factor=2)
+            async def route_handler(route):
+                url = route.request.url
+                if '/guias/nueva-guia-v2' in url:
+                    await route.fulfill(status=200, content_type='text/html', body=html)
+                elif '/guias/store_multiitems' in url:
+                    await route.fulfill(status=200, content_type='application/json', body='{"status":"1","guia":12345}')
+                elif '/guias/remito/imprimir-guia' in url:
+                    await route.fulfill(status=200, content_type='text/html', body=label)
+                else:
+                    await route.fulfill(status=404)
+            await context.route('**/*', route_handler)
+            page = await context.new_page()
+            pedido = {'cliente_id': '1', 'cliente': 'Cliente prueba', 'destinatario': 'Persona prueba',
+                      'calle': 'Calle prueba', 'provincia': 'Provincia', 'localidad': 'Localidad', 'codigo_postal': '1759'}
+            with tempfile.TemporaryDirectory() as folder, \
+                 patch('app.etiquetas.service.remito_existe', new=AsyncMock(return_value=False)), \
+                 patch('app.etiquetas.service.seleccionar_flex', new=AsyncMock(return_value=('1010', '10'))):
+                result = await _crear_una(page, context, SimpleNamespace(),
+                    {'base_url': 'https://example.invalid', 'request_timeout_ms': 5000},
+                    pedido, '123456-01', folder, lambda _: None)
+                self.assertEqual(result['guia'], '12345')
+                self.assertTrue(Path(result['png']).read_bytes().startswith(b'\x89PNG\r\n\x1a\n'))
+            await browser.close()
+
+    async def test_duplicado_no_abre_el_formulario(self):
+        page = SimpleNamespace(goto=AsyncMock())
+        with patch('app.etiquetas.service.remito_existe', new=AsyncMock(return_value=True)):
+            from app.etiquetas.service import ErrorEtiqueta
+            with self.assertRaisesRegex(ErrorEtiqueta, 'ya existe'):
+                await _crear_una(page, None, None, {'base_url': 'https://example.invalid'}, {},
+                                 '123456-01', '.', lambda _: None)
+        page.goto.assert_not_awaited()

@@ -16,6 +16,7 @@ TEXT = {
     "UNLINKED": "Vinculá WhatsApp para seguir.",
     "RECONNECTING": "Se perdió la conexión. SmartPost está intentando recuperarla.",
     "RECONNECT_FAILED": "No pude reconectar. Revisá internet y tocá Vincular WhatsApp.",
+    "VERSION_UNSUPPORTED": "WhatsApp rechazó la versión de conexión. Revisá internet, cerrá SmartPost y volvé a abrirlo antes de vincular.",
     "REPLACED": "La sesión se abrió en otra instancia. Cerrala y volvé a vincular si sigue desconectada.",
     "RESTRICTED": "WhatsApp restringió la sesión. Revisá la cuenta desde el teléfono.",
     "CONTACT_NOT_FOUND": "WhatsApp no encontró ese número. Revisalo y volvé a intentar.",

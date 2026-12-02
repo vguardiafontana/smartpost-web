@@ -1,3 +1,10 @@
+## Actualización de SmartPost Desktop
+
+- Reportes, Visitas y Denuncias pueden usar Baileys; la vinculación consulta la versión actual de WhatsApp Web. WhatsApp Web sigue disponible como alternativa y se usa para archivar o desarchivar.
+- Se corrige el envío de reportes y se incluyen como configuración inicial los sellers y grupos habituales, incluido Megaten. Las configuraciones existentes se conservan.
+- Los mensajes por seller de Denuncias se preparan al buscar los pedidos, sin esperar a generar el PDF.
+- Se incorpora la preparación de etiquetas PNG con respaldo FLEX para CP de origen 1010. El flujo completo de creación aún requiere validación con Epresis real.
+
 ## Piloto de WhatsApp en escritorio
 
 - Motor Baileys seleccionable y vinculación por QR dentro de SmartPost.

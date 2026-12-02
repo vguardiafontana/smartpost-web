@@ -23,12 +23,15 @@ def names(cfg, day):
     return {s['seller'] for s in report_seller_configs(cfg, day)}
 
 
-def test_existing_config_unchanged(config):
+def test_default_includes_megaten_only_in_desktop_reports(config):
     original = config()
-    assert mod.apply_desktop_sellers(original) == original
+    effective = mod.apply_desktop_sellers(original)
+    assert len(effective['sellers']) == len(original['sellers']) + 1
+    mega = next(s for s in effective['sellers'] if s['seller'] == 'MEGATEN')
+    assert mega['whatsapp_group'] == 'Megaten >< SmartPost'
     for d in range(3, 10):
         day = date(2026, 10, d)
-        assert names(original, day) == names(mod.apply_desktop_sellers(original), day)
+        assert names(effective, day) == names(original, day) | ({'MEGATEN'} if day.weekday() < 5 else set())
     assert next(s for s in mod.list_sellers() if s['seller'] == 'CLASS')['days'] == list(range(7))
 
 
@@ -82,9 +85,9 @@ def test_desktop_dialog_smoke(config, monkeypatch):
     from app.gui.report_sellers_dialog import ReportSellersDialog, SellerEditor
     app = QApplication.instance() or QApplication([])
     dialog = ReportSellersDialog()
-    assert dialog.table.rowCount() == len(config()['sellers'])
+    assert dialog.table.rowCount() == len(config()['sellers']) + 1
     editor = SellerEditor(parent=dialog)
     editor.name.setText('NUEVO'); editor.client.setText('Cliente Nuevo SRL'); editor.group.setText('Grupo')
     editor.days[5].setChecked(True); editor._save(); dialog._reload()
-    assert dialog.table.rowCount() == len(config()['sellers']) + 1
+    assert dialog.table.rowCount() == len(config()['sellers']) + 2
     dialog.close()

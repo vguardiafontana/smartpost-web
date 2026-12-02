@@ -9,7 +9,10 @@ from app.mensajes_choferes.service import normalize_phone
 def whatsapp_phone(raw):
     text = str(raw or '').strip()
     try:
-        return normalize_phone(text), False
+        normalized = normalize_phone(text)
+        parsed = phonenumbers.parse(text, 'AR')
+        assumed = phonenumbers.number_type(parsed) not in (PhoneNumberType.MOBILE, PhoneNumberType.FIXED_LINE_OR_MOBILE)
+        return normalized, assumed
     except ValueError as original:
         # Muchos padrones escriben celulares sin el 15, igual que una línea fija.
         # Solo aceptamos un número nacional completo y comprobamos la versión móvil.

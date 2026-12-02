@@ -1,0 +1,159 @@
+"""Preparación y creación de etiquetas para guías existentes."""
+from __future__ import annotations
+
+import asyncio
+import re
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QThread, Signal, Slot, QUrl
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QTextEdit, QPushButton,
+                               QTableWidget, QTableWidgetItem, QHeaderView, QMessageBox)
+
+from app.cambio_estado.service import extract_identifiers
+from app.core.config import load_config
+from app.core.runtime_paths import data_root
+from app.gui.workers import BusquedaGuiasWorker
+
+
+class CrearWorker(QObject):
+    progress = Signal(str)
+    finished = Signal(bool, object, str)
+
+    def __init__(self, pedidos, carpeta):
+        super().__init__()
+        self.pedidos, self.carpeta = pedidos, carpeta
+
+    @Slot()
+    def run(self):
+        try:
+            from app.etiquetas.service import crear_etiquetas
+            result = asyncio.run(crear_etiquetas(load_config(), self.pedidos, self.carpeta, self.progress.emit))
+            self.finished.emit(True, result, '')
+        except Exception as exc:
+            self.finished.emit(False, [], str(exc) or 'No pude crear las etiquetas.')
+
+
+class EtiquetasPage(QWidget):
+    back_requested = Signal()
+    COLUMNS = [('entrada', 'Pedido'), ('remito', 'Remito original'), ('cliente', 'Cliente'),
+               ('cantidad', 'Cantidad'), ('destinatario', 'Destinatario'), ('calle', 'Calle'),
+               ('altura', 'Altura'), ('piso', 'Piso'), ('dpto', 'Depto.'),
+               ('localidad', 'Localidad'), ('provincia', 'Provincia'), ('codigo_postal', 'CP'),
+               ('telefono', 'Teléfono'), ('email', 'Email')]
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.thread = self.worker = None
+        self.rows = []
+        self.carpeta = data_root() / 'output' / 'etiquetas'
+        layout = QVBoxLayout(self)
+        title = QHBoxLayout()
+        back = QPushButton('← Inicio'); back.clicked.connect(self.back_requested.emit)
+        title.addWidget(back); title.addWidget(QLabel('Creación de etiquetas')); title.addStretch()
+        layout.addLayout(title)
+        hint = QLabel('Ingresá guías, remitos o guías agente. Buscá los pedidos y elegí cuántas etiquetas necesitás para cada uno.')
+        hint.setWordWrap(True); layout.addWidget(hint)
+        self.input = QTextEdit(); self.input.setMaximumHeight(85); self.input.setPlaceholderText('Pegá uno o varios números de pedido')
+        layout.addWidget(self.input)
+        actions = QHBoxLayout()
+        self.search = QPushButton('Buscar pedidos'); self.search.clicked.connect(self.buscar); actions.addWidget(self.search)
+        self.open_folder = QPushButton('Abrir carpeta de etiquetas'); self.open_folder.clicked.connect(self.abrir_carpeta); actions.addWidget(self.open_folder)
+        actions.addStretch(); layout.addLayout(actions)
+        self.table = QTableWidget(0, len(self.COLUMNS))
+        self.table.setHorizontalHeaderLabels([label for _, label in self.COLUMNS])
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.table.setHorizontalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
+        layout.addWidget(self.table, 1)
+        self.status = QLabel('Buscá un pedido para comenzar.'); self.status.setWordWrap(True); layout.addWidget(self.status)
+        self.create = QPushButton('Crear etiquetas PNG'); self.create.setProperty('primary', True)
+        self.create.setEnabled(False); self.create.clicked.connect(self.crear); layout.addWidget(self.create)
+
+    def _start(self, worker, finish):
+        self.thread = QThread(self); self.worker = worker; worker.moveToThread(self.thread)
+        self.thread.started.connect(worker.run); worker.finished.connect(finish); worker.finished.connect(self.thread.quit)
+        self.thread.finished.connect(worker.deleteLater); self.thread.finished.connect(self.thread.deleteLater)
+        self.thread.finished.connect(self._clear); self.thread.start()
+        self.search.setEnabled(False); self.create.setEnabled(False)
+
+    def _clear(self):
+        self.thread = self.worker = None
+        self.search.setEnabled(True); self.create.setEnabled(bool(self.rows))
+
+    def buscar(self):
+        if self.thread:
+            return
+        identifiers = extract_identifiers(self.input.toPlainText())
+        if not identifiers:
+            QMessageBox.warning(self, 'Faltan pedidos', 'Ingresá al menos una guía, remito o guía agente.')
+            return
+        self.rows = []; self.table.setRowCount(0)
+        self.status.setText('Buscando pedidos en Epresis…')
+        self._start(BusquedaGuiasWorker(identifiers), self.buscado)
+
+    def buscado(self, ok, rows, error):
+        if not ok:
+            self.status.setText('No pude buscar los pedidos. Revisá la conexión de Epresis.')
+            return
+        problems = []
+        self.rows = []
+        for source in rows or []:
+            if source.get('error'):
+                problems.append(f"{source.get('entrada', 'Pedido')}: {source['error']}")
+                continue
+            row = dict(source); row['cantidad'] = 1
+            if not row.get('calle') and row.get('domicilio'):
+                match = re.fullmatch(r'(.+?)\s+(\d+[a-zA-Z]?)', row['domicilio'].strip())
+                row['calle'] = match.group(1) if match else row['domicilio']
+                if match and not row.get('altura'):
+                    row['altura'] = match.group(2)
+            self.rows.append(row)
+        self.table.setRowCount(len(self.rows))
+        for index, row in enumerate(self.rows):
+            for col, (key, _) in enumerate(self.COLUMNS):
+                self.table.setItem(index, col, QTableWidgetItem(str(row.get(key) or '')))
+        self.table.resizeColumnsToContents()
+        text = f'{len(self.rows)} pedido(s) encontrados. Revisá los datos y la cantidad.'
+        self.status.setText(text + ('\n' + '\n'.join(problems) if problems else ''))
+
+    def crear(self):
+        if self.thread:
+            return
+        pedidos = []
+        for index, original in enumerate(self.rows):
+            item = dict(original)
+            for col, (key, _) in enumerate(self.COLUMNS):
+                item[key] = self.table.item(index, col).text().strip()
+            if item['cliente'] != str(original.get('cliente') or ''):
+                item['cliente_id'] = ''
+            try:
+                item['cantidad'] = int(item['cantidad'])
+                if item['cantidad'] < 1 or item['cantidad'] > 100:
+                    raise ValueError()
+            except ValueError:
+                QMessageBox.warning(self, 'Cantidad inválida', 'Ingresá entre 1 y 100 etiquetas por pedido.')
+                return
+            fields = (('remito', 'remito original'), ('cliente', 'cliente'), ('calle', 'calle'),
+                      ('provincia', 'provincia'), ('localidad', 'localidad'), ('codigo_postal', 'código postal'))
+            missing = [label for key, label in fields if not item.get(key)]
+            if missing:
+                QMessageBox.warning(self, 'Faltan datos', f"Completá {', '.join(missing)} en la fila {index + 1}.")
+                return
+            pedidos.append(item)
+        if not pedidos:
+            return
+        self.status.setText('Preparando etiquetas…')
+        worker = CrearWorker(pedidos, self.carpeta)
+        worker.progress.connect(self.status.setText)
+        self._start(worker, self.creado)
+
+    def creado(self, ok, result, error):
+        if ok:
+            self.status.setText(f'Se guardaron {len(result)} etiqueta(s) en la carpeta de etiquetas.')
+        else:
+            self.status.setText(error)
+            QMessageBox.warning(self, 'No se completó la creación', error)
+
+    def abrir_carpeta(self):
+        Path(self.carpeta).mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.carpeta)))

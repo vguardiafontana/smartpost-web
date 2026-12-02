@@ -79,3 +79,40 @@ test('reconoce y restaura una sesión emparejada aunque registered siga en false
     assert.equal(engine.status().estado, 'vinculado');
   } finally { await engine.close(); }
 });
+
+test('usa la versión consultada al iniciar el socket y en la reconexión', async () => {
+  const sockets = [], versions = [];
+  const creds = { registered: false };
+  const engine = createEngine('ignored', () => {}, {
+    version: [2, 3000, 1234567890],
+    authFactory: () => ({ state: { creds }, save() {}, close() {} }),
+    socketFactory: options => {
+      versions.push(options.version);
+      const socket = { ev: new EventEmitter(), user: { id: '123:1@s.whatsapp.net' }, async end() {} };
+      sockets.push(socket); return socket;
+    },
+  });
+  try {
+    await engine.link('t1');
+    sockets[0].ev.emit('creds.update', { registered: true });
+    sockets[0].ev.emit('connection.update', { connection: 'close',
+      lastDisconnect: { error: { output: { statusCode: DisconnectReason.restartRequired } } } });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(versions, [[2, 3000, 1234567890], [2, 3000, 1234567890]]);
+  } finally { await engine.close(); }
+});
+
+test('muestra una causa clara cuando WhatsApp rechaza la versión', async () => {
+  const sockets = [];
+  const engine = createEngine('ignored', () => {}, {
+    authFactory: () => ({ state: { creds: {} }, save() {}, close() {} }),
+    socketFactory: () => { const socket = { ev: new EventEmitter(), async end() {} }; sockets.push(socket); return socket; },
+  });
+  try {
+    await engine.link('t1');
+    sockets[0].ev.emit('connection.update', { connection: 'close',
+      lastDisconnect: { error: { output: { statusCode: 405 } } } });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(engine.status().codigo, 'VERSION_UNSUPPORTED');
+  } finally { await engine.close(); }
+});

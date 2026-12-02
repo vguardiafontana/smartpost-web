@@ -167,11 +167,11 @@ def run_pipeline(cfg: dict, run: RunContext, state: StateDB, logger, visible_epr
         emit("whatsapp", "running")
         send_results = asyncio.run(
             send_reports(
-                {s: Path(p) for s, p in reports.items()},
-                cfg,
-                state,
-                run,
-                logger,
+                cfg=cfg,
+                report_map={s: Path(p) for s, p in reports.items()},
+                state=state,
+                run=run,
+                logger=logger,
                 visits_path=visits_path,
                 en_ruta_path=en_ruta_path,
             )

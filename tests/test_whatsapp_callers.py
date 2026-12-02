@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import pytest
 from datetime import datetime
 from unittest.mock import AsyncMock
 
@@ -12,11 +13,13 @@ from app.delivery.types import DestinoResuelto, Resultado
 from app.denuncias.whatsapp import send_denuncia_pdf
 
 
-def test_report_and_denuncia_preserve_group_order_caption_and_bytes(tmp_path, monkeypatch):
+@pytest.mark.parametrize('pilot', ['0', '1'])
+def test_report_and_denuncia_preserve_group_order_caption_and_bytes(tmp_path, monkeypatch, pilot):
     from app.delivery import report_delivery
     from app.denuncias import whatsapp as denuncia
 
     monkeypatch.setenv("SMARTPOST_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SMARTPOST_WA_PILOT", pilot)
     config = {
         "paths": {"logs": str(tmp_path / "logs")},
         "whatsapp": {"engine": "baileys", "performance": {"final_visitas_close_delay_ms": 0}},
@@ -62,3 +65,33 @@ def test_report_and_denuncia_preserve_group_order_caption_and_bytes(tmp_path, mo
     assert [call[2] for call in spy.calls[1:4]] == ["", "", ""]
     assert "123" in spy.calls[-1][2]
     assert [call[-1] for call in spy.calls] == [call[1].encode() for call in spy.calls]
+
+
+def test_pilot_dry_run_report_and_denuncia_never_send(tmp_path, monkeypatch):
+    from app.delivery import report_delivery
+    from app.denuncias import whatsapp as denuncia
+    monkeypatch.setenv('SMARTPOST_DATA_DIR', str(tmp_path))
+    monkeypatch.setenv('SMARTPOST_WA_PILOT', '1')
+    class NoSend:
+        name = 'baileys'
+        async def enviar_archivo(self, *args, **kwargs):
+            pytest.fail('El modo de prueba no debe enviar archivos')
+        async def resolver_destino(self, *args, **kwargs):
+            pytest.fail('El modo de prueba no debe consultar destinos')
+    engine = NoSend()
+    monkeypatch.setattr(report_delivery, 'operacion', lambda cfg, **kwargs: operacion(cfg, engine=engine, **kwargs))
+    monkeypatch.setattr(denuncia, 'operacion', lambda cfg, **kwargs: operacion(cfg, engine=engine, **kwargs))
+    cfg = {'paths': {'logs': str(tmp_path)}, 'whatsapp': {'engine': 'baileys'},
+           'sellers': [{'seller': 'Seller', 'whatsapp_group': 'Grupo'}],
+           'denuncias': {'whatsapp_group': 'General'}}
+    report = tmp_path / 'reporte.xlsx'; report.write_bytes(b'reporte de prueba')
+    pdf = tmp_path / 'denuncia.pdf'; pdf.write_bytes(b'pdf de prueba')
+    run = RunContext('prueba', datetime(2026, 1, 1), tmp_path, dry_run=True)
+    state = StateDB(tmp_path / 'estado.sqlite')
+    try:
+        reports = asyncio.run(send_reports(cfg, {'Seller': report}, state, run, logging.getLogger(__name__)))
+        complaints = asyncio.run(send_denuncia_pdf(pdf, {}, cfg, state, run, logging.getLogger(__name__)))
+        assert reports[0]['status'] == 'preview_only'
+        assert complaints[0]['status'] == 'preview_only'
+    finally:
+        state.close()

@@ -269,7 +269,7 @@ def test_ui_send_runs_actual_playwright_against_simulated_chat(monkeypatch, tmp_
         pytest.skip('Navegador de prueba no configurado')
     global _qt_app
     _qt_app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(module, 'load_config', lambda: {})
+    monkeypatch.setattr(module, 'load_config', lambda: {'whatsapp': {'engine': 'playwright'}})
     monkeypatch.setattr(module, 'resolve_path', lambda *args: tmp_path / 'state.sqlite')
     monkeypatch.setattr(whatsapp, 'wait_until_logged_in', AsyncMock())
     html = '''<div id="main"><header>Chat de prueba</header><div id="messages"></div>

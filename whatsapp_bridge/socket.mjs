@@ -13,7 +13,7 @@ for (const level of ['trace', 'debug', 'info', 'warn', 'error', 'fatal']) silent
 silent.child = () => silent;
 
 export function createEngine(folder, event, { socketFactory = makeWASocket, authFactory = openAuth,
-  retryDelays = delays } = {}) {
+  retryDelays = delays, version } = {}) {
   let auth = authFactory(folder);
   let socket, generation = 0, retry, attempt, reconnects = 0, restartUsed = false;
   let state = { motor: 'baileys', estado: 'sin_vincular', cuenta: null, codigo: null };
@@ -46,6 +46,7 @@ export function createEngine(folder, event, { socketFactory = makeWASocket, auth
     status('conectando');
     const client = socketFactory({
       auth: auth.state, logger: silent, connectTimeoutMs: 25000, defaultQueryTimeoutMs: 25000,
+      ...(version ? { version } : {}),
       syncFullHistory: false, shouldSyncHistoryMessage: () => false,
       getMessage: async key => {
         const item = messages.get(key.id);
@@ -116,7 +117,7 @@ export function createEngine(folder, event, { socketFactory = makeWASocket, auth
     } else if ([Reason.loggedOut, Reason.badSession, Reason.multideviceMismatch].includes(code)) {
       status('sin_vincular', 'UNLINKED');
     } else {
-      const cause = code === Reason.connectionReplaced ? 'REPLACED' :
+      const cause = code === 405 ? 'VERSION_UNSUPPORTED' : code === Reason.connectionReplaced ? 'REPLACED' :
         code === Reason.forbidden ? 'RESTRICTED' : 'RECONNECT_FAILED';
       status('bloqueado', cause);
     }

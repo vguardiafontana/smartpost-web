@@ -7,14 +7,15 @@ from PySide6.QtWidgets import (
 
 
 class DenunciasMessagesDialog(QDialog):
-    """Messages for one completed complaint, independent of the PDF folder."""
+    """Mensajes por seller de los pedidos buscados o de una denuncia guardada."""
 
     def __init__(self, denuncia, parent=None):
         super().__init__(parent)
-        self.setWindowTitle('Mensajes de la última denuncia')
+        self.setWindowTitle('Mensajes de los pedidos' if denuncia.get('prepared') else 'Mensajes de la última denuncia')
         self.resize(760, 480)
         layout = QVBoxLayout(self)
-        description = QLabel('Denuncia: ' + str(denuncia.get('filename') or 'Última denuncia finalizada'))
+        description = QLabel('Pedidos buscados' if denuncia.get('prepared') else
+                             'Denuncia: ' + str(denuncia.get('filename') or 'Última denuncia finalizada'))
         description.setWordWrap(True)
         layout.addWidget(description)
         layout.addWidget(QLabel('Elegí el seller para ver y copiar su mensaje.'))

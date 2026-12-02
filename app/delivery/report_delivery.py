@@ -33,7 +33,8 @@ async def send_reports(cfg, report_map, state, run, logger, visits_path=None, en
     pending = []
     session_failure = None
 
-    async with operacion(cfg, dry_run=not auto_send) as operation:
+    # El usuario inició explícitamente el envío de reportes desde la aplicación.
+    async with operacion(cfg, dry_run=not auto_send, prueba=True) as operation:
         async with operation.lote() as wa:
             async def attempt(job, round_number):
                 nonlocal session_failure
@@ -50,7 +51,7 @@ async def send_reports(cfg, report_map, state, run, logger, visits_path=None, en
                 except Exception as exc:
                     code = getattr(exc, "code", None)
                     if code in {"RECONNECTING", "UNLINKED", "REPLACED", "RESTRICTED", "ENGINE_MISSING",
-                                "BRIDGE_CLOSED", "AUTH_STORAGE", "PILOT_ONLY"}:
+                                "BRIDGE_CLOSED", "AUTH_STORAGE", "PILOT_ONLY", "VERSION_UNSUPPORTED"}:
                         session_failure = str(exc)
                     can_retry = exc.retryable if isinstance(exc, WhatsAppError) else wa.motor == "playwright"
                     retry = round_number == 1 and can_retry and not session_failure
@@ -77,7 +78,7 @@ async def send_reports(cfg, report_map, state, run, logger, visits_path=None, en
                 if pending:
                     await asyncio.sleep(max(1800, int(performance.get("pending_retry_pause_ms", 1800))) / 1000)
                     await attempt(job, 2)
-                if auto_send and results[job[0]]["status"] == "sent":
+                if auto_send and results[job[0]]["status"] == "sent" and wa.motor == "playwright":
                     await asyncio.sleep(max(0, int(performance.get("final_visitas_close_delay_ms", 5000))) / 1000)
 
     order = [job[0] for job in jobs] + ["SAMEDAY EN RUTA", "VISITAS"]

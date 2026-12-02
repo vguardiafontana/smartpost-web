@@ -40,7 +40,8 @@ async def send_denuncia_pdf(pdf_path: Path, grouped_remitos: dict[str, list[str]
     auto_send = bool(wa_cfg.get("auto_send", True)) and not run.dry_run
     results = []
 
-    async with operacion(cfg, dry_run=not auto_send) as operation:
+    # La opción de enviar la denuncia fue elegida expresamente en la pantalla.
+    async with operacion(cfg, dry_run=not auto_send, prueba=True) as operation:
         async with operation.lote() as wa:
             jobs = [("DENUNCIA", general_group, "denuncias:general", "")]
             for seller, remitos in grouped_remitos.items():

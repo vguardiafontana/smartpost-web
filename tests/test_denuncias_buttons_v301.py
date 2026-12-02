@@ -73,6 +73,44 @@ def test_messages_restore_latest_download_without_mixing_sellers(gui, tmp_path, 
     page.close()
 
 
+def test_search_prepares_seller_messages_without_generating_pdf(gui, monkeypatch):
+    from app.gui import denuncias_page as module
+    monkeypatch.setattr(module, 'load_config', lambda: {})
+    monkeypatch.setattr(module, 'downloaded_reports', lambda *_: pytest.fail('No debe buscar un PDF'))
+    captured = []
+    monkeypatch.setattr(module, 'DenunciasMessagesDialog',
+                        lambda entry, *_: SimpleNamespace(exec=lambda: captured.append(entry)))
+    page = module.DenunciasPage()
+    page.bulk_input.setPlainText('12345\n67890\n54321')
+    shipments = [
+        {'query': '12345', 'guia': '1', 'seller': 'UNO', 'remito': 'A'},
+        {'query': '67890', 'guia': '2', 'seller': 'UNO', 'remito': 'B'},
+        {'query': '54321', 'guia': '3', 'seller': 'DOS', 'remito': 'C'},
+    ]
+    page._lookup_finished(True, shipments, {}, '')
+    page.messages_btn.click()
+    assert captured[0]['prepared'] is True
+    assert [(item['seller'], item['remitos']) for item in captured[0]['sellers']] == [('UNO', ['A', 'B']), ('DOS', ['C'])]
+    assert 'Remito A' in captured[0]['sellers'][0]['message']
+    assert page._latest_denuncia is None
+    page.close()
+
+
+def test_changing_search_input_does_not_show_stale_messages(gui, monkeypatch):
+    from app.gui import denuncias_page as module
+    monkeypatch.setattr(module, 'load_config', lambda: {})
+    messages = []
+    monkeypatch.setattr(module.QMessageBox, 'information', lambda *args: messages.append(args[-1]))
+    monkeypatch.setattr(module, 'DenunciasMessagesDialog', lambda *_: pytest.fail('No debe mostrar mensajes anteriores'))
+    page = module.DenunciasPage()
+    page.bulk_input.setPlainText('12345')
+    page._lookup_finished(True, [{'query': '12345', 'guia': '1', 'seller': 'UNO', 'remito': 'A'}], {}, '')
+    page.bulk_input.setPlainText('67890')
+    page.messages_btn.click()
+    assert 'Buscar y revisar datos' in messages[0]
+    page.close()
+
+
 def test_messages_dialog_copies_each_seller_without_a_pdf_picker(gui):
     from PySide6.QtWidgets import QListWidget
     from app.gui.denuncias_messages_dialog import DenunciasMessagesDialog

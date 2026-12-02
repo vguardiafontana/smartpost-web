@@ -1,0 +1,254 @@
+"""Creación de guías y captura de etiquetas en Epresis."""
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from pathlib import Path
+from urllib.parse import urlencode
+
+from app.etiquetas.preparacion import preparar_remitos
+from app.etiquetas.resultado import GuardadoSinConfirmar, guia_guardada
+
+
+class ErrorEtiqueta(RuntimeError):
+    pass
+
+
+def url_etiqueta(base, guia):
+    if not str(guia).isdigit():
+        raise ValueError('El número de guía es inválido.')
+    return base.rstrip('/') + '/guias/remito/imprimir-guia?' + urlencode(
+        {'url': 'ETIQUETA_100X150_SIMPLE_HTML', 'guia_id': str(guia)})
+
+
+async def _json(response, accion):
+    if not response.ok:
+        detail = ''
+        try:
+            data = await response.json()
+            if isinstance(data, dict):
+                raw = data.get('message') or data.get('text') or data.get('errors')
+                if isinstance(raw, str):
+                    detail = raw[:400]
+                elif isinstance(raw, dict):
+                    detail = '; '.join(f"{k}: {', '.join(map(str, v)) if isinstance(v, list) else v}" for k, v in raw.items())[:400]
+        except Exception:
+            pass
+        raise ErrorEtiqueta(f'{accion}: Epresis respondió HTTP {response.status}.' + (f' {detail}' if detail else ''))
+    try:
+        return await response.json()
+    except Exception as exc:
+        raise ErrorEtiqueta(f'{accion}: Epresis devolvió una respuesta inesperada.') from exc
+
+
+async def _solicitar(context, base, path, form, referer, accion, timeout):
+    response = await context.request.post(base + path, form=form,
+        headers={'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Referer': referer}, timeout=timeout)
+    return await _json(response, accion)
+
+
+async def remito_existe(api, remito):
+    from app.descarga.epresis_api import FILTER_FIELDS
+    from app.cambio_estado.service import _find_rows, _get_nested
+    form = {key: '' for key in FILTER_FIELDS}
+    form.update({'_token': api.csrf, 'rto_cliente': remito, 'sort': 'id', 'order': 'desc', 'limit': '100', 'offset': '0'})
+    response = await api.request.post(api._url(api.settings['filter_path']), form=form,
+        headers={'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Referer': api.referer},
+        timeout=api.settings['request_timeout_ms'])
+    data = await api._json_response(response, 'verificar remito existente')
+    rows = _find_rows(data)
+    if isinstance(data, dict) and isinstance(data.get('total'), int) and data['total'] > len(rows):
+        raise ErrorEtiqueta(f'Hay demasiados resultados para verificar {remito}; revisalo en Epresis.')
+    for row in rows:
+        value = str(row.get('remito') or row.get('rto_cliente') or
+                    _get_nested(row, ('dato_flex', 'shipping_id')) or '').strip()
+        if not value:
+            raise ErrorEtiqueta(f'No pude verificar si ya existe {remito}. Revisalo en Epresis.')
+        if value == remito:
+            return True
+    return False
+
+
+async def seleccionar_flex(context, base, referer, token, cliente, origen, destino, timeout):
+    """Prueba primero el CP real y luego 1010, solo si FLEX no está disponible."""
+    for cp in dict.fromkeys((str(origen).strip(), '1010')):
+        if not cp:
+            continue
+        data = await _solicitar(context, base, '/guias/getServiciosByCp',
+            {'_token': token, 'cliente_id': str(cliente), 'sender_cp': cp, 'comprador_cp': str(destino)},
+            referer, 'Consultar servicio FLEX', timeout)
+        if not isinstance(data, list):
+            raise ErrorEtiqueta('Epresis devolvió una lista de servicios inesperada.')
+        matches = [item for item in data if isinstance(item, dict) and
+                   str(item.get('descripcion', '')).strip().casefold() == 'flex' and item.get('id')]
+        if len(matches) == 1:
+            return cp, str(matches[0]['id'])
+        if len(matches) > 1:
+            raise ErrorEtiqueta('Epresis devolvió más de un servicio FLEX; no pude elegirlo con seguridad.')
+    raise ErrorEtiqueta('FLEX no está disponible con el CP de origen original ni con 1010 para ese destino.')
+
+
+async def _poner(page, name, value, *, required=False):
+    locator = page.locator(f'[name="{name}"]').first
+    if not await locator.count():
+        if required or value:
+            raise ErrorEtiqueta(f'No encontré el campo {name} en el formulario de Epresis.')
+        return
+    if not value and not required:
+        return
+    tag = await locator.evaluate('(el) => el.tagName.toLowerCase()')
+    if tag == 'select':
+        options = await locator.evaluate('(el) => Array.from(el.options, o => ({value:o.value, text:o.text.trim()}))')
+        matches = [o for o in options if str(o['value']).casefold() == str(value).casefold() or
+                   o['text'].casefold() == str(value).strip().casefold()]
+        if len(matches) != 1:
+            raise ErrorEtiqueta(f'No pude seleccionar {name}: verificá el valor en Epresis.')
+        await locator.select_option(value=str(matches[0]['value']))
+    else:
+        await locator.fill(str(value))
+        await locator.dispatch_event('change')
+        await locator.dispatch_event('blur')
+
+
+async def capturar_png(page, base, guia, carpeta):
+    target = Path(carpeta) / f'etiqueta_{guia}.png'
+    if target.exists():
+        raise ErrorEtiqueta(f'La guía {guia} ya existe, pero el archivo PNG ya está en la carpeta. No se sobrescribió.')
+    response = await page.goto(url_etiqueta(base, guia), wait_until='networkidle', timeout=45000)
+    if response and response.status >= 400:
+        raise ErrorEtiqueta(f'La guía {guia} se creó, pero la etiqueta respondió HTTP {response.status}.')
+    await page.evaluate("async () => { await document.fonts.ready; await Promise.all(Array.from(document.images, i => i.decode().catch(() => {}))); }")
+    found = await page.evaluate("""guia => {
+      const nodes = [...document.querySelectorAll('body *')].filter(e => {
+        const t = e.innerText || ''; const r = e.getBoundingClientRect();
+        return /remitente/i.test(t) && /destinatario/i.test(t) && t.includes(guia) && r.width >= 150 && r.height >= 150;
+      });
+      nodes.sort((a,b) => {const x=a.getBoundingClientRect(), y=b.getBoundingClientRect(); return x.width*x.height-y.width*y.height;});
+      if (!nodes.length) return false;
+      nodes[0].setAttribute('data-smartpost-etiqueta', '1'); return true;
+    }""", str(guia))
+    if not found:
+        raise ErrorEtiqueta(f'La guía {guia} se creó, pero no pude identificar la etiqueta para guardarla en PNG.')
+    Path(carpeta).mkdir(parents=True, exist_ok=True)
+    await page.locator('[data-smartpost-etiqueta="1"]').screenshot(path=str(target), animations='disabled')
+    return target
+
+
+async def _crear_una(page, context, api, settings, pedido, remito, carpeta, on_status):
+    base, timeout = settings['base_url'].rstrip('/'), int(settings.get('request_timeout_ms', 30000))
+    if await remito_existe(api, remito):
+        raise ErrorEtiqueta(f'El remito {remito} ya existe en Epresis. No se creó otra guía.')
+    form_url = base + '/guias/nueva-guia-v2'
+    response = await page.goto(form_url, wait_until='domcontentloaded', timeout=timeout)
+    if response and response.status >= 400:
+        raise ErrorEtiqueta(f'No pude abrir Carga de guías (HTTP {response.status}).')
+    from app.descarga.auth import extract_csrf_token
+    token = await extract_csrf_token(page)
+    cliente = str(pedido.get('cliente_id') or '').strip()
+    if not cliente:
+        candidates = await api.search_clients(str(pedido.get('cliente') or ''))
+        matches = [c for c in candidates if str(c.get('empresa') or '').strip().casefold() == str(pedido.get('cliente') or '').strip().casefold()]
+        if len(matches) != 1:
+            raise ErrorEtiqueta('No pude identificar de forma única el cliente de la guía original.')
+        cliente = str(matches[0]['id'])
+    client_field = page.locator('[name="cliente_id"]').first
+    if await client_field.count() and await client_field.evaluate("el => el.tagName.toLowerCase() === 'select'"):
+        await client_field.evaluate("""(el, item) => {
+            if (![...el.options].some(o => o.value === item.id)) el.add(new Option(item.name, item.id));
+        }""", {'id': cliente, 'name': str(pedido.get('cliente') or cliente)})
+    await _poner(page, 'cliente_id', cliente, required=True)
+    try:
+        await page.wait_for_function("() => !!document.querySelector('[name=sender_cp]')?.value", timeout=timeout)
+    except Exception as exc:
+        raise ErrorEtiqueta('Epresis no completó los datos de origen al seleccionar el cliente.') from exc
+    origin = await page.locator('[name="sender_cp"]').first.input_value()
+    cp, service_id = await seleccionar_flex(context, base, form_url, token, cliente, origin, pedido['codigo_postal'], timeout)
+    if cp != origin:
+        on_status(f'{remito}: FLEX requiere usar el CP de origen 1010.')
+        await _poner(page, 'sender_cp', cp, required=True)
+    fields = {'rto_cliente': remito, 'apellido_nombre': pedido.get('destinatario', ''),
+              'calle': pedido['calle'], 'altura': pedido.get('altura', ''), 'piso': pedido.get('piso', ''),
+              'dpto': pedido.get('dpto', ''), 'provincia': pedido['provincia'], 'localidad': pedido['localidad'],
+              'cp': pedido['codigo_postal'], 'celular': pedido.get('telefono', ''), 'email': pedido.get('email', ''),
+              'empresa': pedido.get('destino_empresa', ''), 'tipo_doc': pedido.get('destino_tipo_doc', ''),
+              'documento': pedido.get('destino_documento', ''), 'cuit': pedido.get('destino_cuit', ''),
+              'nroSocio': pedido.get('destino_nro_socio', ''),
+              'apellido_nombre_autorizado': pedido.get('destino_autorizado', ''),
+              'documento_autorizado': pedido.get('destino_documento_autorizado', ''),
+              'comprador_tipo_iva': pedido.get('destino_tipo_iva', ''),
+              'fecha_servicio': pedido.get('destino_fecha_servicio', ''),
+              'hora_desde': pedido.get('destino_hora_desde', ''), 'hora_hasta': pedido.get('destino_hora_hasta', ''),
+              'obs1': pedido.get('destino_obs1', ''), 'obs2': pedido.get('destino_obs2', ''),
+              'obs3': pedido.get('destino_obs3', ''), 'obs4': pedido.get('destino_obs4', ''),
+              'datosenvios_observaciones': pedido.get('envio_observaciones', ''),
+              'other_info': pedido.get('destino_observaciones', '')}
+    for name, value in fields.items():
+        await _poner(page, name, value, required=name in {'rto_cliente', 'calle', 'provincia', 'localidad', 'cp'})
+    try:
+        await page.wait_for_function("id => Array.from(document.querySelector('[name=servicio_id]')?.options || []).some(o => o.value === id)", arg=service_id, timeout=timeout)
+    except Exception as exc:
+        raise ErrorEtiqueta('Epresis no habilitó FLEX en el formulario para esos códigos postales.') from exc
+    await _poner(page, 'servicio_id', service_id, required=True)
+    for name, value in (('bulto[]', '1'), ('peso[]', '1'), ('bultos_reales', '1')):
+        await _poner(page, name, value, required=True)
+    try:
+        await page.wait_for_function("""() => {
+          const value = name => document.querySelector(`[name="${name}"]`)?.value || '';
+          return Number(value('total_bultos')) > 0 && Number(value('total_peso')) > 0 && value('totalFlete') !== '';
+        }""", timeout=timeout)
+    except Exception as exc:
+        raise ErrorEtiqueta('Epresis no terminó de calcular los ítems y el importe. No se guardó la guía.') from exc
+    # El clic puede crear una guía aunque falle la conexión. Nunca se repite automáticamente.
+    try:
+        async with page.expect_response(lambda r: '/guias/store_multiitems' in r.url, timeout=timeout) as pending:
+            await page.get_by_role('button', name=re.compile(r'^guardar$', re.I)).click(timeout=timeout)
+        saved = await pending.value
+        data = await _json(saved, 'Guardar guía')
+        if isinstance(data, dict) and str(data.get('status', '')) != '1':
+            detail = data.get('text') or data.get('message') or 'Epresis no confirmó la operación.'
+            raise ErrorEtiqueta(f'Guardar guía: {str(detail)[:400]}')
+        guia = guia_guardada(data)
+    except Exception as exc:
+        detail = f' Detalle: {exc}' if isinstance(exc, ErrorEtiqueta) else ''
+        raise GuardadoSinConfirmar(f'No pude confirmar si se creó {remito}. Buscalo en Epresis antes de volver a intentarlo.{detail}') from exc
+    on_status(f'Guía {guia} creada. Preparando PNG…')
+    try:
+        path = await capturar_png(page, base, guia, carpeta)
+    except Exception as exc:
+        raise ErrorEtiqueta(f'Se creó la guía {guia}, pero falló el PNG: {exc}. No vuelvas a crearla.') from exc
+    return {'remito': remito, 'guia': guia, 'png': str(path)}
+
+
+async def crear_etiquetas(cfg, pedidos, carpeta, on_status=lambda _message: None):
+    from playwright.async_api import async_playwright
+    from app.core.config import epresis_settings, resolve_path
+    from app.descarga.auth import ensure_authenticated, extract_csrf_token
+    from app.descarga.epresis_api import EpresisAPI
+    settings = epresis_settings(cfg)
+    base = settings['base_url'].rstrip('/')
+    resultados = []
+    creados_en_lote = set()
+    async with async_playwright() as p:
+        profile = resolve_path(cfg, 'epresis_profile'); profile.mkdir(parents=True, exist_ok=True)
+        context = await p.chromium.launch_persistent_context(user_data_dir=str(profile),
+            headless=bool(settings.get('headless', True)), accept_downloads=True, device_scale_factor=2)
+        try:
+            page = context.pages[0] if context.pages else await context.new_page()
+            await ensure_authenticated(page, settings, logging.getLogger('smartpost.etiquetas'))
+            arrival = base + str((cfg.get('cambio_estado') or {}).get('arrival_path') or '/guias/arribo_paquetes')
+            response = await page.goto(arrival, wait_until='domcontentloaded', timeout=settings['request_timeout_ms'])
+            if response and response.status >= 400:
+                raise ErrorEtiqueta(f'No pude abrir Epresis para verificar duplicados (HTTP {response.status}).')
+            token = await extract_csrf_token(page)
+            api = EpresisAPI(context.request, settings, token, logging.getLogger('smartpost.etiquetas'), referer=arrival)
+            for pedido in pedidos:
+                for item in preparar_remitos(pedido['remito'], pedido['cantidad'], set()):
+                    if item.remito in creados_en_lote:
+                        raise ErrorEtiqueta(f'El remito {item.remito} ya se creó en este lote. No se repitió.')
+                    on_status(f'Creando etiqueta para {item.remito}…')
+                    resultados.append(await _crear_una(page, context, api, settings, pedido, item.remito, carpeta, on_status))
+                    creados_en_lote.add(item.remito)
+        finally:
+            await context.close()
+    return resultados

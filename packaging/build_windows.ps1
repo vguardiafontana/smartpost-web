@@ -82,6 +82,7 @@ $QtTests = @(
     "tests/test_whatsapp_settings.py",
     "tests/test_denuncia_extension.py",
     "tests/test_mensajes_choferes.py",
+    "tests/test_etiquetas_ui.py",
     "tests/test_denuncias_buttons_v301.py",
     "tests/test_desktop_report_sellers.py",
     "tests/test_installer_release.py",
