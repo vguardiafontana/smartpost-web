@@ -89,3 +89,15 @@ class EtiquetasBrowserTest(unittest.IsolatedAsyncioTestCase):
                 await _crear_una(page, None, None, {'base_url': 'https://example.invalid'}, {},
                                  '123456-01', '.', lambda _: None)
         page.goto.assert_not_awaited()
+
+    async def test_web_recupera_png_existente_sin_guardar_otra_guia(self):
+        page = SimpleNamespace(goto=AsyncMock())
+        created = []
+        with patch('app.etiquetas.service.remito_existe', new=AsyncMock(return_value='42')), \
+             patch('app.etiquetas.service.capturar_png', new=AsyncMock(return_value=Path('etiqueta_42.png'))):
+            result = await _crear_una(page, None, None, {'base_url': 'https://example.invalid'}, {},
+                                     '123-01', '.', lambda _: None, created.append, reutilizar=True)
+        page.goto.assert_not_awaited()
+        self.assertTrue(result['existente'])
+        self.assertEqual(result['png'], 'etiqueta_42.png')
+        self.assertEqual(created[0]['guia'], '42')

@@ -59,7 +59,8 @@ class LabelJobs:
              'altura': altura_valida(pedido.get('altura')) or '0'}
             for pedido in job['pedidos']
         ]
-        return asyncio.run(crear_etiquetas(cfg, pedidos, folder, progress, on_created=created, on_result=result))
+        return asyncio.run(crear_etiquetas(cfg, pedidos, folder, progress, on_created=created, on_result=result,
+                                          reutilizar=True))
 
     def _save(self, job):
         self.store.save(job)
@@ -111,6 +112,8 @@ class LabelJobs:
                 if row is None:
                     row = {'guia': item['guia'], 'remito': item['remito'], 'url': item['url']}
                     rows.append(row)
+                if item.get('existente'):
+                    row['existente'] = True
                 if item.get('png'):
                     artifact_id = uuid.uuid4().hex
                     data = Path(item['png']).read_bytes()
@@ -130,7 +133,7 @@ class LabelJobs:
                 self.runner(job, lambda message: update(message=message), record, record)
                 with self.lock:
                     job = self.store.get(job_id)
-                    job.update(status='completed', message='Etiquetas creadas.')
+                    job.update(status='completed', message='Etiquetas listas.')
                     self._save(job)
         except Exception as exc:
             update(status='failed', message='La creación se interrumpió. Revisá las guías creadas antes de reintentar.', error=str(exc)[:600])

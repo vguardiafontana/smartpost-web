@@ -173,6 +173,7 @@ def test_mobile_search_and_show_links_without_creating_real_guides():
     root = Path('app/web/static')
     ident = uuid.uuid4().hex
     submitted = []
+    polls = []
     def respond(route):
         url = route.request.url
         if '/api/session' in url: return route.fulfill(json={'today': '2026-12-05'})
@@ -181,10 +182,15 @@ def test_mobile_search_and_show_links_without_creating_real_guides():
             return route.fulfill(json={'rows': [{**pedido(), 'entrada': '12345', 'guia': '12345', 'altura': '1420'}]})
         if url.endswith('/api/etiquetas'):
             submitted.append(route.request.post_data_json)
+            if len(submitted) == 1:
+                return route.fulfill(status=502)
             return route.fulfill(json={'id': ident, 'status': 'queued'})
         if '/api/etiquetas/' in url:
+            polls.append(url)
+            if len(polls) == 1:
+                return route.fulfill(json={'id': ident, 'status': 'running', 'message': 'Preparando etiqueta'})
             return route.fulfill(json={'id': ident, 'status': 'completed', 'message': 'Listo',
-                'results': [{'guia': '123456', 'remito': '12345-01', 'url': 'https://example.invalid/etiqueta', 'png_error': 'No hay PNG'}],
+                'results': [{'guia': '123456', 'remito': '12345-01', 'existente': True, 'url': 'https://example.invalid/etiqueta', 'png_error': 'No hay PNG'}],
                 'url_todas': 'https://example.invalid/todas'})
         name = url.split('/')[-1].split('?')[0] or 'index.html'
         path = root / name
@@ -202,8 +208,11 @@ def test_mobile_search_and_show_links_without_creating_real_guides():
         assert page.locator('[data-label-field="altura"]').input_value() == '1420'
         page.locator('[data-label-field="cantidad"]').fill('2')
         page.locator('#etiquetasCreate').click()
+        page.locator('#etiquetasScreenLock').wait_for(state='visible')
         page.locator('#etiquetasAll').wait_for(state='visible')
+        assert len(submitted) == 2 and submitted[0] == submitted[1]
         assert submitted[0]['pedidos'][0]['cantidad'] == '2'
         assert page.locator('#etiquetasAll').get_attribute('href') == 'https://example.invalid/todas'
         assert page.get_by_text('No hay PNG').is_visible()
+        assert page.get_by_text('Guía 123456 · Existente').is_visible()
         browser.close()

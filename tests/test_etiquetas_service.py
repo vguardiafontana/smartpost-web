@@ -80,6 +80,18 @@ class ServiciosTest(unittest.IsolatedAsyncioTestCase):
             _json_response=AsyncMock(side_effect=[{'rows': [{'id': 1}], 'total': 1}, []]))
         self.assertFalse(await remito_existe(api, '123-01'))
 
+    async def test_reutiliza_solo_una_guia_del_remito_exacto(self):
+        post = AsyncMock(return_value=respuesta({}))
+        rows = [{'id': 999, 'remito': '123-010'}, {'id': 42, 'remito': '123-01'}]
+        api = SimpleNamespace(request=SimpleNamespace(post=post), csrf='token-falso',
+            settings={'filter_path': '/guias/filter', 'request_timeout_ms': 5000},
+            referer='https://example.invalid', _url=lambda path: 'https://example.invalid' + path,
+            _json_response=AsyncMock(return_value={'rows': rows, 'total': 2}))
+        self.assertEqual(await remito_existe(api, '123-01', devolver_guia=True), '42')
+        rows.append({'id': 43, 'remito': '123-01'})
+        with self.assertRaisesRegex(ErrorEtiqueta, 'más de una guía'):
+            await remito_existe(api, '123-01', devolver_guia=True)
+
     def test_link_etiquetas_multiples_con_todos_los_numeros(self):
         from app.etiquetas.service import url_etiquetas
         self.assertEqual(url_etiquetas('https://example.invalid', ['123', '456']),
