@@ -1,0 +1,130 @@
+"""Creación de etiquetas en segundo plano con resultados parciales persistentes."""
+import asyncio
+import json
+import os
+import threading
+import uuid
+from copy import deepcopy
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from app.core.config import load_config, resolve_path
+from app.etiquetas.service import crear_etiquetas, url_etiquetas
+from app.web.report_jobs import _FileReportStore, _PostgresReportStore
+
+
+class _PostgresLabelStore(_PostgresReportStore):
+    def _init(self):
+        super()._init()
+        with self._connect() as conn:
+            conn.execute('CREATE TABLE IF NOT EXISTS smartpost_label_jobs (id TEXT PRIMARY KEY, payload JSONB NOT NULL)')
+            conn.commit()
+
+    def get(self, job_id):
+        with self._connect() as conn:
+            row = conn.execute('SELECT payload FROM smartpost_label_jobs WHERE id=%s', (job_id,)).fetchone()
+        return dict(row[0]) if row and isinstance(row[0], dict) else json.loads(row[0]) if row else None
+
+    def save(self, job):
+        with self._connect() as conn:
+            conn.execute('INSERT INTO smartpost_label_jobs(id,payload) VALUES(%s,%s::jsonb) ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload',
+                         (job['id'], json.dumps(job, ensure_ascii=False)))
+            conn.commit()
+
+    def active(self):
+        with self._connect() as conn:
+            rows = conn.execute("SELECT payload FROM smartpost_label_jobs WHERE payload->>'status' IN ('queued','running')").fetchall()
+        return [dict(row[0]) if isinstance(row[0], dict) else json.loads(row[0]) for row in rows]
+
+
+class LabelJobs:
+    def __init__(self, operation_lock, runner=None, store=None):
+        self.operation_lock = operation_lock
+        self.lock = threading.RLock()
+        self.runner = runner or self._create
+        database = (os.environ.get('DATABASE_URL') or '').strip()
+        self.store = store or (_PostgresLabelStore(database) if database else
+                               _FileReportStore(resolve_path(load_config(), 'logs') / 'web_label_jobs'))
+        for job in self.store.active():
+            job.update(status='interrupted', message='El servidor se reinició. Revisá en Epresis antes de volver a crear las guías pendientes.')
+            self.store.save(job)
+
+    def _create(self, job, progress, created, result):
+        cfg = load_config()
+        folder = resolve_path(cfg, 'work') / ('etiquetas-web-' + job['id'])
+        folder.mkdir(parents=True, exist_ok=True)
+        return asyncio.run(crear_etiquetas(cfg, job['pedidos'], folder, progress, on_created=created, on_result=result))
+
+    def _save(self, job):
+        self.store.save(job)
+
+    def create(self, request_id, pedidos):
+        job_id = uuid.UUID(str(request_id)).hex
+        with self.lock:
+            existing = self.store.get(job_id)
+            if existing:
+                if existing['pedidos'] != pedidos:
+                    raise ValueError('Esta solicitud ya corresponde a otros pedidos.')
+                return self.public(existing)
+            job = {'id': job_id, 'status': 'queued', 'pedidos': deepcopy(pedidos), 'results': [],
+                   'message': 'Esperando turno para crear las etiquetas…', 'error': ''}
+            self._save(job)
+            threading.Thread(target=self._run, args=(job_id,), daemon=True).start()
+            return self.public(job)
+
+    @staticmethod
+    def public(job):
+        if not job:
+            return None
+        return {key: deepcopy(value) for key, value in job.items() if key != 'pedidos'}
+
+    def get(self, job_id):
+        with self.lock:
+            return self.public(self.store.get(job_id))
+
+    def artifact(self, job_id, artifact_id):
+        with self.lock:
+            job = self.store.get(job_id)
+            item = next((item for item in (job or {}).get('results', []) if item.get('artifact_id') == artifact_id), None)
+            if not item:
+                return None
+            return self.store.get_artifact(job_id, artifact_id)
+
+    def _run(self, job_id):
+        def update(**values):
+            with self.lock:
+                job = self.store.get(job_id)
+                job.update(values)
+                self._save(job)
+
+        def record(item):
+            with self.lock:
+                job = self.store.get(job_id)
+                rows = job['results']
+                row = next((row for row in rows if row['guia'] == item['guia']), None)
+                if row is None:
+                    row = {'guia': item['guia'], 'remito': item['remito'], 'url': item['url']}
+                    rows.append(row)
+                if item.get('png'):
+                    artifact_id = uuid.uuid4().hex
+                    data = Path(item['png']).read_bytes()
+                    self.store.put_artifact(job_id, {'id': artifact_id, 'filename': 'etiqueta_' + item['guia'] + '.png', 'content_type': 'image/png'}, data)
+                    row['artifact_id'] = artifact_id
+                if item.get('png_error'):
+                    row['png_error'] = item['png_error']
+                origin = urlsplit(item['url'])
+                job['url_todas'] = url_etiquetas(f'{origin.scheme}://{origin.netloc}', [entry['guia'] for entry in rows])
+                self._save(job)
+
+        try:
+            with self.operation_lock:
+                update(status='running', message='Creando etiquetas…')
+                with self.lock:
+                    job = self.store.get(job_id)
+                self.runner(job, lambda message: update(message=message), record, record)
+                with self.lock:
+                    job = self.store.get(job_id)
+                    job.update(status='completed', message='Etiquetas creadas.')
+                    self._save(job)
+        except Exception as exc:
+            update(status='failed', message='La creación se interrumpió. Revisá las guías creadas antes de reintentar.', error=str(exc)[:600])

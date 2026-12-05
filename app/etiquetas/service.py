@@ -24,6 +24,14 @@ def url_etiqueta(base, guia):
         {'url': 'ETIQUETA_100X150_SIMPLE_HTML', 'guia_id': str(guia)})
 
 
+def url_etiquetas(base, guias):
+    values = [str(value) for value in guias]
+    if not values or any(not value.isdigit() or int(value) <= 0 for value in values):
+        raise ValueError('Los números de guía son inválidos.')
+    return base.rstrip('/') + '/guias/remito/imprimir-guia?' + urlencode(
+        {'url': 'ETIQUETA_FLEX_19x10', 'guia_id': ','.join(values)}, safe=',')
+
+
 async def _json(response, accion):
     if not response.ok:
         detail = ''
@@ -59,17 +67,35 @@ async def remito_existe(api, remito):
         headers={'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Referer': api.referer},
         timeout=api.settings['request_timeout_ms'])
     data = await api._json_response(response, 'verificar remito existente')
-    rows = _find_rows(data)
-    if isinstance(data, dict) and isinstance(data.get('total'), int) and data['total'] > len(rows):
-        raise ErrorEtiqueta(f'Hay demasiados resultados para verificar {remito}; revisalo en Epresis.')
-    for row in rows:
-        value = str(row.get('remito') or row.get('rto_cliente') or
-                    _get_nested(row, ('dato_flex', 'shipping_id')) or '').strip()
-        if not value:
-            raise ErrorEtiqueta(f'No pude verificar si ya existe {remito}. Revisalo en Epresis.')
-        if value == remito:
+    def inspect(payload):
+        rows = _find_rows(payload)
+        raw_rows = payload if isinstance(payload, list) else payload.get('rows') if isinstance(payload, dict) else None
+        if not isinstance(raw_rows, list) or any(not isinstance(row, dict) for row in raw_rows):
+            return None
+        values = [str(row.get('remito') or row.get('rto_cliente') or
+                      _get_nested(row, ('dato_flex', 'shipping_id'), ('datos_envios', 'rto_cliente')) or '').strip()
+                  for row in rows]
+        if remito in values:
             return True
-    return False
+        total = payload.get('total') if isinstance(payload, dict) else None
+        if (any(not value or '<' in value or '>' in value for value in values) or len(rows) >= 100 or
+                (isinstance(payload, dict) and payload.get('has_more') is True) or
+                (isinstance(total, (int, str)) and str(total).isdigit() and int(total) > len(rows))):
+            return None
+        return False
+    result = inspect(data)
+    if result is not None:
+        return result
+    # La grilla puede omitir el remito o paginar resultados. El buscador de
+    # remitos es independiente y devuelve la guía original con ese campo.
+    response = await api.request.post(api._url('/tracker/searchByRemitoCliente'),
+        form={'id': remito, '_token': api.csrf},
+        headers={'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Referer': api.referer},
+        timeout=api.settings['request_timeout_ms'])
+    result = inspect(await api._json_response(response, 'buscar remito existente'))
+    if result is None:
+        raise ErrorEtiqueta(f'No pude verificar si ya existe {remito}. Revisalo en Epresis antes de crear la etiqueta.')
+    return result
 
 
 async def seleccionar_flex(context, base, referer, token, cliente, origen, destino, timeout):
@@ -208,7 +234,7 @@ async def capturar_png(page, base, guia, carpeta):
     return target
 
 
-async def _crear_una(page, context, api, settings, pedido, remito, carpeta, on_status):
+async def _crear_una(page, context, api, settings, pedido, remito, carpeta, on_status, on_created=None):
     base, timeout = settings['base_url'].rstrip('/'), int(settings.get('request_timeout_ms', 30000))
     if await remito_existe(api, remito):
         raise ErrorEtiqueta(f'El remito {remito} ya existe en Epresis. No se creó otra guía.')
@@ -281,14 +307,22 @@ async def _crear_una(page, context, api, settings, pedido, remito, carpeta, on_s
         detail = f' Detalle: {exc}' if isinstance(exc, ErrorEtiqueta) else ''
         raise GuardadoSinConfirmar(f'No pude confirmar si se creó {remito}. Buscalo en Epresis antes de volver a intentarlo.{detail}') from exc
     on_status(f'Guía {guia} creada. Preparando PNG…')
+    result = {'remito': remito, 'guia': guia, 'png': '', 'url': url_etiqueta(base, guia)}
+    if on_created:
+        try:
+            on_created(dict(result))
+        except Exception as exc:
+            raise GuardadoSinConfirmar(f'Se creó la guía {guia}, pero no pude registrar el resultado. Abrí {result["url"]} y no vuelvas a crearla.') from exc
     try:
         path = await capturar_png(page, base, guia, carpeta)
     except Exception as exc:
-        raise ErrorEtiqueta(f'Se creó la guía {guia}, pero falló el PNG: {exc}. No vuelvas a crearla.') from exc
-    return {'remito': remito, 'guia': guia, 'png': str(path)}
+        result['png_error'] = f'No pude generar el PNG: {exc}. Podés abrir la etiqueta con su enlace.'
+    else:
+        result['png'] = str(path)
+    return result
 
 
-async def crear_etiquetas(cfg, pedidos, carpeta, on_status=lambda _message: None):
+async def crear_etiquetas(cfg, pedidos, carpeta, on_status=lambda _message: None, on_created=None, on_result=None):
     from playwright.async_api import async_playwright
     from app.core.config import epresis_settings, resolve_path
     from app.descarga.auth import ensure_authenticated, extract_csrf_token
@@ -315,7 +349,10 @@ async def crear_etiquetas(cfg, pedidos, carpeta, on_status=lambda _message: None
                     if item.remito in creados_en_lote:
                         raise ErrorEtiqueta(f'El remito {item.remito} ya se creó en este lote. No se repitió.')
                     on_status(f'Creando etiqueta para {item.remito}…')
-                    resultados.append(await _crear_una(page, context, api, settings, pedido, item.remito, carpeta, on_status))
+                    result = await _crear_una(page, context, api, settings, pedido, item.remito, carpeta, on_status, on_created)
+                    resultados.append(result)
+                    if on_result:
+                        on_result(dict(result))
                     creados_en_lote.add(item.remito)
         finally:
             await context.close()

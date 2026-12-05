@@ -25,6 +25,7 @@
         <button data-step="searchStep" class="nav-button"><span aria-hidden="true">⌕</span><span>Búsqueda de guías</span></button>
         <button data-step="driverMessagesStep" class="nav-button"><span aria-hidden="true">✉</span><span>Mensajes a choferes</span></button>
         <button data-step="denunciasStep" class="nav-button"><span aria-hidden="true">▤</span><span>Denuncias</span></button>
+        <button data-step="etiquetasStep" class="nav-button"><span aria-hidden="true">▣</span><span>Creación de etiquetas</span></button>
         <button data-step="reportsStep" class="nav-button"><span aria-hidden="true">▤</span><span>Reportes y Visitas</span></button>
         <button data-step="visitPhotosStep" class="nav-button"><span aria-hidden="true">▧</span><span>Visitas sin foto</span></button>
       </nav>
@@ -56,7 +57,7 @@
           <p>Consultá envíos, generá reportes y gestioná tus pedidos desde un mismo espacio.</p>
           <div class="welcome-note"><span class="connection-dot"></span> Tus procesos siguen trabajando aunque bloquees el celular.</div>
         </section>
-        <div class="section-label"><span>TUS HERRAMIENTAS</span><span>06 MÓDULOS</span></div>
+        <div class="section-label"><span>TUS HERRAMIENTAS</span><span>07 MÓDULOS</span></div>
         <div class="module-grid">
           <button id="openV2Btn" class="module-btn"><span class="module-number">01 / GESTIÓN <span aria-hidden="true">↗</span></span><strong>Cambio de estado v2</strong><span>Actualizá pedidos por rendición de choferes.</span><span class="module-open">Abrir módulo <span aria-hidden="true">→</span></span></button>
           <button id="openSearchBtn" class="module-btn"><span class="module-number">02 / CONSULTAS <span aria-hidden="true">⌕</span></span><strong>Búsqueda de guías</strong><span>Encontrá envíos por guía, remito o guía agente.</span><span class="module-open">Abrir módulo <span aria-hidden="true">→</span></span></button>
@@ -64,6 +65,7 @@
           <button id="openVisitPhotosBtn" class="module-btn"><span class="module-number">04 / SEGUIMIENTO <span aria-hidden="true">▧</span></span><strong>Visitas sin foto</strong><span>Revisá las fotos pendientes en cada visita.</span><span class="module-open">Abrir módulo <span aria-hidden="true">→</span></span></button>
           <button id="openDriverMessagesBtn" class="module-btn"><span class="module-number">05 / MENSAJES <span aria-hidden="true">✉</span></span><strong>Mensajes a choferes</strong><span>Prepará un mensaje y abrilo en WhatsApp.</span><span class="module-open">Abrir módulo <span aria-hidden="true">→</span></span></button>
           <button id="openDenunciasBtn" class="module-btn"><span class="module-number">06 / DENUNCIAS <span aria-hidden="true">▤</span></span><strong>Denuncias</strong><span>Prepará los datos para copiar en la denuncia.</span><span class="module-open">Abrir módulo <span aria-hidden="true">→</span></span></button>
+          <button id="openEtiquetasBtn" class="module-btn"><span class="module-number">07 / ETIQUETAS <span aria-hidden="true">▣</span></span><strong>Creación de etiquetas</strong><span>Creá guías y descargá sus etiquetas.</span><span class="module-open">Abrir módulo <span aria-hidden="true">→</span></span></button>
         </div>
       </div>
 
@@ -79,6 +81,26 @@
           <p id="denunciasStatus" class="muted" role="status" aria-live="polite"></p>
         </section>
         <div id="denunciasResults" class="stack hidden"></div>
+      </div>
+
+      <div id="etiquetasStep" class="stack hidden">
+        <button class="back-link" data-home>← Inicio</button>
+        <section class="card stack">
+          <h2>Creación de etiquetas</h2>
+          <p class="muted">Buscá los pedidos, revisá los datos y elegí cuántas etiquetas necesitás. SmartPost creará guías nuevas en Epresis.</p>
+          <label for="etiquetasInput">Guías, remitos o guías agente</label>
+          <textarea id="etiquetasInput" rows="4" placeholder="Pegá uno o varios pedidos"></textarea>
+          <button id="etiquetasSearch" class="secondary full">Buscar pedidos</button>
+          <p id="etiquetasSearchStatus" class="muted" role="status"></p>
+          <div id="etiquetasOrders" class="stack"></div>
+          <button id="etiquetasCreate" class="primary full hidden">Crear etiquetas</button>
+        </section>
+        <section id="etiquetasJob" class="card stack hidden">
+          <h2>Resultado</h2><p id="etiquetasProgress" role="status" aria-live="polite"></p>
+          <div id="etiquetasResults" class="rows"></div>
+          <a id="etiquetasAll" class="link-btn full hidden" target="_blank" rel="noopener noreferrer">Abrir todas las etiquetas en Epresis</a>
+          <p class="muted small">Para abrir los enlaces puede que tengas que iniciar sesión en Epresis desde el celular. Si se interrumpe el proceso, revisá las guías creadas antes de volver a intentarlo.</p>
+        </section>
       </div>
 
       <div id="visitPhotosStep" class="stack hidden">

@@ -3,7 +3,7 @@ let currentJobId=localStorage.getItem('smartpost_last_job')||null,pollTimer=null
 
 async function api(path,options={}){
   const res=await fetch(path,{credentials:'same-origin',headers:{'Content-Type':'application/json',...(options.headers||{})},...options});
-  if(res.status===401){showLogin();throw new Error('Sesión vencida');}
+  if(res.status===401){showLogin();const error=new Error('Sesión vencida');error.status=401;throw error;}
   let data={};try{data=await res.json();}catch{}
   if(!res.ok){const error=new Error(data.detail||`Error HTTP ${res.status}`);error.status=res.status;throw error;}
   return data;
@@ -11,7 +11,7 @@ async function api(path,options={}){
 function toast(msg){$('toast').textContent=msg;$('toast').classList.remove('hidden');setTimeout(()=>$('toast').classList.add('hidden'),2600)}
 function showLogin(){$('workspaceNav').classList.add('hidden');document.body.classList.remove('authenticated');$('loginView').classList.remove('hidden');$('appView').classList.add('hidden');$('logoutBtn').classList.add('hidden');$('pageTitle').textContent='SmartPost'}
 function showApp(){$('workspaceNav').classList.remove('hidden');document.body.classList.add('authenticated');$('loginView').classList.add('hidden');$('appView').classList.remove('hidden');$('logoutBtn').classList.remove('hidden')}
-function step(name){document.querySelectorAll('[data-step]').forEach(b=>{const active=b.dataset.step===name||(name==='jobStep'&&b.dataset.step==='composeStep');b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});['homeStep','composeStep','jobStep','searchStep','reportsStep','visitPhotosStep','driverMessagesStep','denunciasStep'].forEach(id=>$(id).classList.toggle('hidden',id!==name));$('pageTitle').textContent=name==='composeStep'||name==='jobStep'?'Cambio de estado v2':name==='searchStep'?'Búsqueda de guías':name==='reportsStep'?'Reportes y Visitas':name==='visitPhotosStep'?'Visitas sin foto':name==='driverMessagesStep'?'Mensajes a choferes':name==='denunciasStep'?'Denuncias':'SmartPost'}
+function step(name){document.querySelectorAll('[data-step]').forEach(b=>{const active=b.dataset.step===name||(name==='jobStep'&&b.dataset.step==='composeStep');b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});['homeStep','composeStep','jobStep','searchStep','reportsStep','visitPhotosStep','driverMessagesStep','denunciasStep','etiquetasStep'].forEach(id=>$(id).classList.toggle('hidden',id!==name));$('pageTitle').textContent=name==='composeStep'||name==='jobStep'?'Cambio de estado v2':name==='searchStep'?'Búsqueda de guías':name==='reportsStep'?'Reportes y Visitas':name==='visitPhotosStep'?'Visitas sin foto':name==='driverMessagesStep'?'Mensajes a choferes':name==='denunciasStep'?'Denuncias':name==='etiquetasStep'?'Creación de etiquetas':'SmartPost'}
 function esc(v){return String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]))}
 function safeUrl(v){const s=String(v||'');return /^https:\/\//i.test(s)?s:''}
 
@@ -22,12 +22,13 @@ async function init(){
 async function loadStates(){const d=await api('/api/states');$('stateSelect').innerHTML=d.states.map(s=>`<option value="${s.id}">${esc(s.label)}</option>`).join('')}
 
 $('loginForm').addEventListener('submit',async e=>{e.preventDefault();$('loginError').textContent='';try{await api('/api/auth/login',{method:'POST',body:JSON.stringify({pin:$('pinInput').value})});$('pinInput').value='';const session=await api('/api/session');applyBusinessDate(session.today);showApp();await loadStates();await resumeBatch()}catch(err){$('loginError').textContent=err.message}})
-$('logoutBtn').addEventListener('click',async()=>{try{await api('/api/auth/logout',{method:'POST'})}catch{}clearTimeout(pollTimer);localStorage.removeItem('smartpost_last_job');localStorage.removeItem('smartpost_pending_batch');currentJobId=null;showLogin()})
-document.querySelectorAll('[data-step]').forEach(button=>button.addEventListener('click',()=>{clearTimeout(pollTimer);clearTimeout(reportPollTimer);clearTimeout(visitPhotoTimer);const target=button.dataset.step;step(target);if(target==='jobStep'&&currentJobId)pollJob(currentJobId);if(target==='reportsStep'&&currentReportJobId)pollReportJob(currentReportJobId);if(target==='visitPhotosStep'&&visitPhotoJobId)pollVisitPhotos(visitPhotoJobId)}));
+$('logoutBtn').addEventListener('click',async()=>{try{await api('/api/auth/logout',{method:'POST'})}catch{}clearTimeout(pollTimer);clearTimeout(etiquetasTimer);localStorage.removeItem('smartpost_last_job');localStorage.removeItem('smartpost_pending_batch');currentJobId=null;showLogin()})
+document.querySelectorAll('[data-step]').forEach(button=>button.addEventListener('click',()=>{clearTimeout(pollTimer);clearTimeout(reportPollTimer);clearTimeout(visitPhotoTimer);const target=button.dataset.step;step(target);if(target==='jobStep'&&currentJobId)pollJob(currentJobId);if(target==='reportsStep'&&currentReportJobId)pollReportJob(currentReportJobId);if(target==='visitPhotosStep'&&visitPhotoJobId)pollVisitPhotos(visitPhotoJobId);if(target==='etiquetasStep'&&localStorage.getItem('smartpost_label_job'))pollEtiquetas(localStorage.getItem('smartpost_label_job'))}));
 $('openV2Btn').addEventListener('click',()=>step('composeStep'));
 $('openSearchBtn').addEventListener('click',()=>step('searchStep'));
 $('openDriverMessagesBtn').addEventListener('click',()=>step('driverMessagesStep'));
 $('openDenunciasBtn').addEventListener('click',()=>step('denunciasStep'));
+$('openEtiquetasBtn').addEventListener('click',()=>{step('etiquetasStep');const id=localStorage.getItem('smartpost_label_job');if(id)pollEtiquetas(id)});
 $('openReportsBtn').addEventListener('click',()=>{step('reportsStep');if(currentReportJobId)pollReportJob(currentReportJobId)});
 document.querySelectorAll('[data-home]').forEach(b=>b.addEventListener('click',()=>{clearTimeout(pollTimer);clearTimeout(reportPollTimer);step('homeStep')}));
 
@@ -95,6 +96,50 @@ function renderJob(job){
 async function pollJob(id){clearTimeout(pollTimer);try{const job=await api(`/api/jobs/${id}`);renderJob(job);if(['queued','running'].includes(job.status)){pollTimer=setTimeout(()=>pollJob(id),1000)}}catch(err){toast(err.message);pollTimer=setTimeout(()=>pollJob(id),3000)}}
 $('retryBtn').addEventListener('click',async()=>{if(!currentJobId)return;try{const job=await api(`/api/jobs/${currentJobId}/retry`,{method:'POST'});currentJobId=job.id;localStorage.setItem('smartpost_last_job',job.id);$('summaryCard').classList.add('hidden');pollJob(job.id)}catch(err){toast(err.message)}})
 $('newBatchBtn').addEventListener('click',()=>{localStorage.removeItem('smartpost_last_job');localStorage.removeItem('smartpost_pending_batch');currentJobId=null;$('bulkInput').value='';step('composeStep')})
+
+let etiquetasRows=[], etiquetasTimer=null, etiquetasBusy=false;
+const etiquetasFields=[['cliente','Cliente'],['remito','Remito original'],['cantidad','Cantidad de etiquetas'],['destinatario','Destinatario'],['calle','Calle'],['altura','Altura'],['piso','Piso'],['dpto','Departamento'],['localidad','Localidad'],['provincia','Provincia'],['codigo_postal','Código postal'],['telefono','Teléfono'],['email','Email']];
+$('etiquetasSearch').addEventListener('click',async()=>{
+  const text=$('etiquetasInput').value.trim();if(!text)return toast('Pegá al menos un pedido.');
+  $('etiquetasSearch').disabled=true;$('etiquetasCreate').classList.add('hidden');$('etiquetasOrders').innerHTML='';$('etiquetasSearchStatus').textContent='Buscando pedidos…';
+  try{
+    const data=await api('/api/search-guides',{method:'POST',body:JSON.stringify({text})});
+    etiquetasRows=(data.rows||[]).filter(row=>!row.error).map(source=>{
+      const row={...source,cantidad:1};if(!row.calle&&row.domicilio){const match=String(row.domicilio).trim().match(/^(.*?)\s+(\d+[a-zA-Z]?)$/);row.calle=match?match[1]:row.domicilio;if(match&&!row.altura)row.altura=match[2]}
+      return row;
+    });
+    $('etiquetasOrders').innerHTML=etiquetasRows.map((row,i)=>`<div class="row etiqueta-order" data-index="${i}"><strong>Pedido ${esc(row.entrada||row.guia||'')}</strong>${etiquetasFields.map(([key,label])=>`<label>${esc(label)}<input data-label-field="${key}" type="${key==='cantidad'?'number':'text'}" ${key==='cantidad'?'min="1" max="100"':''} value="${esc(row[key]??'')}"></label>`).join('')}</div>`).join('');
+    const missing=(data.rows||[]).filter(row=>row.error).map(row=>row.entrada||'Pedido');
+    $('etiquetasSearchStatus').textContent=`${etiquetasRows.length} pedido(s) encontrado(s).`+(missing.length?' No encontrados: '+missing.join(', '):'');
+    $('etiquetasCreate').classList.toggle('hidden',!etiquetasRows.length);
+  }catch(err){$('etiquetasSearchStatus').textContent=err.message}finally{$('etiquetasSearch').disabled=false}
+});
+$('etiquetasCreate').addEventListener('click',async()=>{
+  if(etiquetasBusy)return;
+  const pedidos=[...document.querySelectorAll('.etiqueta-order')].map((element,i)=>{
+    const row={...etiquetasRows[i]};element.querySelectorAll('[data-label-field]').forEach(input=>row[input.dataset.labelField]=input.value.trim());
+    if(row.cliente!==String(etiquetasRows[i].cliente||''))row.cliente_id='';return row;
+  });
+  const needed=['cliente','remito','calle','localidad','provincia','codigo_postal'];
+  if(pedidos.some(row=>needed.some(key=>!String(row[key]||'').trim())||!/^\d+$/.test(row.cantidad)||Number(row.cantidad)<1||Number(row.cantidad)>100))return toast('Completá los datos y una cantidad válida en cada pedido.');
+  if(pedidos.reduce((sum,row)=>sum+Number(row.cantidad),0)>100)return toast('Podés crear hasta 100 etiquetas por lote.');
+  const request_id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+  etiquetasBusy=true;$('etiquetasCreate').disabled=true;localStorage.setItem('smartpost_label_job',request_id);
+  $('etiquetasJob').classList.remove('hidden');$('etiquetasProgress').textContent='Enviando la solicitud…';
+  try{const job=await api('/api/etiquetas',{method:'POST',body:JSON.stringify({request_id,pedidos}),keepalive:true});pollEtiquetas(job.id)}
+  catch(err){if([400,409,422].includes(err.status)){localStorage.removeItem('smartpost_label_job');etiquetasBusy=false;$('etiquetasCreate').disabled=false;$('etiquetasProgress').textContent=err.message}else{$('etiquetasProgress').textContent='No pude confirmar la recepción. Consultando el proceso; no vuelvas a crear las guías todavía.';pollEtiquetas(request_id)}}
+});
+async function pollEtiquetas(id){
+  clearTimeout(etiquetasTimer);
+  try{
+    const job=await api(`/api/etiquetas/${id}`);$('etiquetasJob').classList.remove('hidden');
+    $('etiquetasProgress').textContent=(job.message||'')+(job.error?' '+job.error:'');
+    $('etiquetasResults').innerHTML=(job.results||[]).map(row=>`<div class="row"><strong>Guía ${esc(row.guia)}</strong><div class="row-detail">Remito ${esc(row.remito)}</div><div class="row-actions">${row.artifact_id?`<a class="link-btn" href="/api/etiquetas/${encodeURIComponent(id)}/archivos/${encodeURIComponent(row.artifact_id)}">Descargar PNG</a>`:''}${safeUrl(row.url)?`<a class="link-btn" target="_blank" rel="noopener noreferrer" href="${esc(row.url)}">Abrir etiqueta</a>`:''}</div>${row.png_error?`<p class="error">${esc(row.png_error)}</p>`:''}</div>`).join('');
+    const all=$('etiquetasAll');const url=safeUrl(job.url_todas);all.classList.toggle('hidden',!url);if(url)all.href=url;
+    etiquetasBusy=['queued','running'].includes(job.status);$('etiquetasCreate').disabled=etiquetasBusy;
+    if(etiquetasBusy)etiquetasTimer=setTimeout(()=>pollEtiquetas(id),1500);
+  }catch(err){$('etiquetasJob').classList.remove('hidden');$('etiquetasProgress').textContent='No pude consultar el proceso. Revisá Epresis antes de volver a crear las guías.';if(err.status!==401)etiquetasTimer=setTimeout(()=>pollEtiquetas(id),5000)}
+}
 
 function searchRow(r){
   if(r.error){return `<div class="row"><div class="row-top"><strong>${esc(r.entrada||'')}</strong><span class="badge bad">Error</span></div><div class="row-detail">${esc(r.error)}</div></div>`}

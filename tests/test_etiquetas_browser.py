@@ -67,6 +67,15 @@ class EtiquetasBrowserTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(requests[0][1]['_token'], ['simulado'])
                 self.assertEqual(requests[1][1]['precio[]'], ['2500'])
                 self.assertEqual(requests[1][1]['totalFlete'], ['2500'])
+                saved = []
+                with patch('app.etiquetas.service.capturar_png', new=AsyncMock(side_effect=RuntimeError('Error de imagen'))):
+                    fallback = await _crear_una(page, context, SimpleNamespace(),
+                        {'base_url': 'https://example.invalid', 'request_timeout_ms': 5000},
+                        pedido, '123456-02', folder, lambda _: None, saved.append)
+                self.assertEqual(saved[0]['guia'], '12345')
+                self.assertEqual(fallback['png'], '')
+                self.assertIn('Error de imagen', fallback['png_error'])
+                self.assertIn('guia_id=12345', fallback['url'])
             await browser.close()
 
     async def test_duplicado_no_abre_el_formulario(self):

@@ -75,6 +75,7 @@ $env:SMARTPOST_WEB_SESSION_SECRET = "ci-only-test-secret-01234567890123456789012
 $env:QT_QPA_PLATFORM = "offscreen"
 $env:SMARTPOST_WA_TEST_ONLY = "1"
 $env:SMARTPOST_TEST_BROWSER = (& $Python -c "from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()")
+$env:SMARTPOST_TEST_CHROMIUM = $env:SMARTPOST_TEST_BROWSER
 # Run Qt test modules in separate processes so native GUI teardown cannot
 # interfere with other modules or corrupt the exit status of the full suite.
 $QtTests = @(

@@ -1,5 +1,9 @@
 ## Actualización de SmartPost Desktop
 
+- Se mejora la comprobación de remitos antes de crear etiquetas, con una segunda búsqueda cuando la grilla de Epresis no trae todos los datos.
+- Si una guía se creó pero falla la imagen, se conserva su enlace para abrir la etiqueta; los lotes interrumpidos informan las guías ya creadas.
+- La web incorpora creación de etiquetas, descarga de PNG y enlaces individuales y conjuntos. La creación real en Epresis debe comprobarse con una operación controlada.
+
 - Cambio de estado v2 admite varios estados con sus pedidos en una misma ejecución. Los procesos no se ejecutan simultáneamente.
 - Denuncias tiene un acceso directo a la página oficial; sus mensajes por seller se preparan al buscar los pedidos.
 - Los paneles de los módulos se pueden ajustar arrastrando sus separadores. Los celulares argentinos admiten el formato local con código de área.

@@ -80,6 +80,11 @@ class ReportGenerateBody(BaseModel):
     date: str = Field(min_length=10, max_length=10)
 
 
+class LabelsBody(BaseModel):
+    request_id: uuid.UUID
+    pedidos: list[dict[str, Any]] = Field(min_length=1, max_length=100)
+
+
 def _search_guides_sync(operation_lock: threading.Lock, identifiers: list[str]) -> list[dict[str, Any]]:
     cfg = load_config()
     with operation_lock:
@@ -124,6 +129,7 @@ def create_app(
     report_manager: ReportJobManager | None = None,
     visit_photo_manager: VisitPhotoJobs | None = None,
     denuncia_runner: Callable[[list[str]], dict[str, Any]] | None = None,
+    label_manager=None,
 ) -> FastAPI:
     security = security or WebSecuritySettings.from_env()
     operation_lock = manager.operation_lock if manager else threading.Lock()
@@ -135,6 +141,9 @@ def create_app(
         denuncia_runner = lambda ids: buscar_denuncia(load_config(), ids, operation_lock)
     report_manager = report_manager or ReportJobManager(operation_lock=operation_lock)
     visit_photo_manager = visit_photo_manager or VisitPhotoJobs(operation_lock)
+    if label_manager is None:
+        from app.web.etiquetas_jobs import LabelJobs
+        label_manager = LabelJobs(operation_lock)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -154,6 +163,7 @@ def create_app(
     app.state.search_runner = search_runner
     app.state.report_manager = report_manager
     app.state.visit_photo_manager = visit_photo_manager
+    app.state.label_manager = label_manager
     app.state.previews: dict[str, dict[str, Any]] = {}
     app.state.login_attempts: dict[str, deque[float]] = defaultdict(deque)
 
@@ -285,6 +295,55 @@ def create_app(
         if not job:
             raise HTTPException(status_code=404, detail="La consulta venció o el servidor se reinició. Volvé a consultar.")
         return job
+
+    @app.post('/api/etiquetas')
+    async def crear_etiquetas_web(body: LabelsBody, smartpost_session: str | None = Cookie(default=None, alias=COOKIE_NAME)):
+        require_auth(smartpost_session)
+        from app.etiquetas.preparacion import preparar_remitos
+        required = ('remito', 'cliente', 'calle', 'provincia', 'localidad', 'codigo_postal')
+        total, seen = 0, set()
+        for item in body.pedidos:
+            if any(not str(item.get(key) or '').strip() for key in required):
+                raise HTTPException(status_code=400, detail='Completá cliente, remito y dirección de todos los pedidos.')
+            if any(len(str(item.get(key) or '')) > 500 for key in item):
+                raise HTTPException(status_code=400, detail='Revisá los datos de los pedidos: hay un campo demasiado largo.')
+            try:
+                quantity = int(item.get('cantidad') or 0)
+                if quantity < 1 or quantity > 100 or total + quantity > 100:
+                    raise ValueError('Cantidad fuera de rango.')
+                labels = preparar_remitos(str(item['remito']), quantity, set())
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail='Revisá el remito y la cantidad de etiquetas.') from None
+            total += quantity
+            for label in labels:
+                if label.remito in seen:
+                    raise HTTPException(status_code=400, detail=f'El remito {label.remito} está repetido en el lote.')
+                seen.add(label.remito)
+        if total > 100:
+            raise HTTPException(status_code=400, detail='Podés crear hasta 100 etiquetas por lote.')
+        try:
+            return await asyncio.to_thread(label_manager.create, body.request_id, body.pedidos)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
+
+    @app.get('/api/etiquetas/{job_id}')
+    async def consultar_etiquetas_web(job_id: uuid.UUID, response: Response,
+                                     smartpost_session: str | None = Cookie(default=None, alias=COOKIE_NAME)):
+        require_auth(smartpost_session)
+        job = await asyncio.to_thread(label_manager.get, job_id.hex)
+        if not job:
+            raise HTTPException(status_code=404, detail='No encontré esta creación de etiquetas.')
+        response.headers['Cache-Control'] = 'no-store'
+        return job
+
+    @app.get('/api/etiquetas/{job_id}/archivos/{artifact_id}')
+    async def etiqueta_png_web(job_id: uuid.UUID, artifact_id: uuid.UUID,
+                               smartpost_session: str | None = Cookie(default=None, alias=COOKIE_NAME)):
+        require_auth(smartpost_session)
+        data = await asyncio.to_thread(label_manager.artifact, job_id.hex, artifact_id.hex)
+        if data is None:
+            raise HTTPException(status_code=404, detail='No encontré el PNG de esta etiqueta.')
+        return FastAPIResponse(data, media_type='image/png', headers={'Cache-Control': 'no-store', 'Content-Disposition': 'attachment; filename="etiqueta.png"'})
 
     @app.post("/api/denuncias/buscar")
     async def buscar_datos_denuncia(body: SearchGuidesBody, response: Response,

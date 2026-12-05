@@ -63,6 +63,28 @@ class ServiciosTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ErrorEtiqueta, 'No pude verificar'):
             await remito_existe(api, '123-01')
 
+    async def test_fila_incompleta_usa_buscador_especifico_de_remitos(self):
+        post = AsyncMock(return_value=respuesta({}))
+        api = SimpleNamespace(request=SimpleNamespace(post=post), csrf='token-falso',
+            settings={'filter_path': '/guias/filter', 'request_timeout_ms': 5000},
+            referer='https://example.invalid', _url=lambda path: 'https://example.invalid' + path,
+            _json_response=AsyncMock(side_effect=[{'rows': [{'id': 1}], 'total': 1}, [{'id': 2, 'remito': '123-01'}]]))
+        self.assertTrue(await remito_existe(api, '123-01'))
+        self.assertTrue(post.await_args_list[-1].args[0].endswith('/tracker/searchByRemitoCliente'))
+
+    async def test_fila_incompleta_confirma_disponible_con_buscador(self):
+        post = AsyncMock(return_value=respuesta({}))
+        api = SimpleNamespace(request=SimpleNamespace(post=post), csrf='token-falso',
+            settings={'filter_path': '/guias/filter', 'request_timeout_ms': 5000},
+            referer='https://example.invalid', _url=lambda path: 'https://example.invalid' + path,
+            _json_response=AsyncMock(side_effect=[{'rows': [{'id': 1}], 'total': 1}, []]))
+        self.assertFalse(await remito_existe(api, '123-01'))
+
+    def test_link_etiquetas_multiples_con_todos_los_numeros(self):
+        from app.etiquetas.service import url_etiquetas
+        self.assertEqual(url_etiquetas('https://example.invalid', ['123', '456']),
+            'https://example.invalid/guias/remito/imprimir-guia?url=ETIQUETA_FLEX_19x10&guia_id=123,456')
+
     def test_url_usa_id_de_guia(self):
         self.assertEqual(url_etiqueta('https://example.invalid/', '12345'),
             'https://example.invalid/guias/remito/imprimir-guia?url=ETIQUETA_100X150_SIMPLE_HTML&guia_id=12345')

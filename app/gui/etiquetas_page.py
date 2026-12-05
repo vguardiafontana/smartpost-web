@@ -27,12 +27,14 @@ class CrearWorker(QObject):
 
     @Slot()
     def run(self):
+        created = []
         try:
             from app.etiquetas.service import crear_etiquetas
-            result = asyncio.run(crear_etiquetas(load_config(), self.pedidos, self.carpeta, self.progress.emit))
+            result = asyncio.run(crear_etiquetas(load_config(), self.pedidos, self.carpeta, self.progress.emit,
+                                                 on_created=lambda item: created.append(item)))
             self.finished.emit(True, result, '')
         except Exception as exc:
-            self.finished.emit(False, [], str(exc) or 'No pude crear las etiquetas.')
+            self.finished.emit(False, created, str(exc) or 'No pude crear las etiquetas.')
 
 
 class EtiquetasPage(QWidget):
@@ -152,11 +154,17 @@ class EtiquetasPage(QWidget):
         self._start(worker, self.creado)
 
     def creado(self, ok, result, error):
+        missing = [item for item in result if not item.get('png')]
         if ok:
-            self.status.setText(f'Se guardaron {len(result)} etiqueta(s) en la carpeta de etiquetas.')
+            self.status.setText(f'Se crearon {len(result)} etiqueta(s); {len(missing)} sin PNG.')
+            if missing:
+                QMessageBox.warning(self, 'Etiquetas sin PNG', 'Las guías se crearon, pero no pude guardar algunas imágenes. No las vuelvas a crear. Abrí estas direcciones en Epresis:\n\n' + '\n'.join(item['url'] for item in missing))
         else:
-            self.status.setText(error)
-            QMessageBox.warning(self, 'No se completó la creación', error)
+            details = error
+            if result:
+                details += '\n\nGuías ya creadas (no vuelvas a crearlas):\n' + '\n'.join(item['url'] for item in result)
+            self.status.setText(details)
+            QMessageBox.warning(self, 'No se completó la creación', details)
 
     def abrir_carpeta(self):
         Path(self.carpeta).mkdir(parents=True, exist_ok=True)
