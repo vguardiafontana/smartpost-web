@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from app.core.config import load_config, resolve_path
+from app.etiquetas.preparacion import altura_valida, cantidad_etiquetas
 from app.etiquetas.service import crear_etiquetas, url_etiquetas
 from app.web.report_jobs import _FileReportStore, _PostgresReportStore
 
@@ -53,7 +54,12 @@ class LabelJobs:
         cfg = load_config()
         folder = resolve_path(cfg, 'work') / ('etiquetas-web-' + job['id'])
         folder.mkdir(parents=True, exist_ok=True)
-        return asyncio.run(crear_etiquetas(cfg, job['pedidos'], folder, progress, on_created=created, on_result=result))
+        pedidos = [
+            {**pedido, 'cantidad': cantidad_etiquetas(pedido.get('cantidad')),
+             'altura': altura_valida(pedido.get('altura')) or '0'}
+            for pedido in job['pedidos']
+        ]
+        return asyncio.run(crear_etiquetas(cfg, pedidos, folder, progress, on_created=created, on_result=result))
 
     def _save(self, job):
         self.store.save(job)

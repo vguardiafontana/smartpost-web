@@ -85,12 +85,12 @@ class LabelsBody(BaseModel):
     pedidos: list[dict[str, Any]] = Field(min_length=1, max_length=100)
 
 
-def _search_guides_sync(operation_lock: threading.Lock, identifiers: list[str]) -> list[dict[str, Any]]:
+def _search_guides_sync(operation_lock: threading.Lock, identifiers: list[str], *, for_labels: bool = False) -> list[dict[str, Any]]:
     cfg = load_config()
     with operation_lock:
         run_id = time.strftime("web_busqueda_%Y%m%d_%H%M%S")
         logger = setup_logging(resolve_path(cfg, "logs"), run_id, False)
-        rows = asyncio.run(search_shipments(cfg, identifiers, logger.getChild("WEB_BUSQUEDA_GUIAS")))
+        rows = asyncio.run(search_shipments(cfg, identifiers, logger.getChild("WEB_BUSQUEDA_GUIAS"), for_labels=for_labels))
     return [dict(r) for r in rows]
 
 
@@ -130,12 +130,14 @@ def create_app(
     visit_photo_manager: VisitPhotoJobs | None = None,
     denuncia_runner: Callable[[list[str]], dict[str, Any]] | None = None,
     label_manager=None,
+    label_search_runner: Callable[[list[str]], list[dict[str, Any]]] | None = None,
 ) -> FastAPI:
     security = security or WebSecuritySettings.from_env()
     operation_lock = manager.operation_lock if manager else threading.Lock()
     manager = manager or JobManager(operation_lock=operation_lock)
     preview_runner = preview_runner or (lambda ids, sid: _preview_sync(operation_lock, ids, sid))
     search_runner = search_runner or (lambda ids: _search_guides_sync(operation_lock, ids))
+    label_search_runner = label_search_runner or (lambda ids: _search_guides_sync(operation_lock, ids, for_labels=True))
     if denuncia_runner is None:
         from app.web.denuncias import buscar_denuncia
         denuncia_runner = lambda ids: buscar_denuncia(load_config(), ids, operation_lock)
@@ -296,10 +298,26 @@ def create_app(
             raise HTTPException(status_code=404, detail="La consulta venció o el servidor se reinició. Volvé a consultar.")
         return job
 
+    @app.post('/api/etiquetas/buscar')
+    async def buscar_pedidos_etiquetas(body: SearchGuidesBody, response: Response,
+                                      smartpost_session: str | None = Cookie(default=None, alias=COOKIE_NAME)):
+        require_auth(smartpost_session)
+        identifiers = extract_identifiers(body.text)
+        if not identifiers:
+            raise HTTPException(status_code=400, detail='Pegá al menos una guía, remito o guía agente.')
+        if len(identifiers) > 100:
+            raise HTTPException(status_code=400, detail='Podés buscar hasta 100 pedidos por vez.')
+        try:
+            rows = await asyncio.to_thread(label_search_runner, identifiers)
+        except Exception:
+            raise HTTPException(status_code=503, detail='No pude buscar los pedidos en Epresis. Volvé a intentar.') from None
+        response.headers['Cache-Control'] = 'no-store'
+        return {'rows': rows}
+
     @app.post('/api/etiquetas')
     async def crear_etiquetas_web(body: LabelsBody, smartpost_session: str | None = Cookie(default=None, alias=COOKIE_NAME)):
         require_auth(smartpost_session)
-        from app.etiquetas.preparacion import preparar_remitos
+        from app.etiquetas.preparacion import altura_valida, cantidad_etiquetas, preparar_remitos
         required = ('remito', 'cliente', 'calle', 'provincia', 'localidad', 'codigo_postal')
         total, seen = 0, set()
         for item in body.pedidos:
@@ -308,19 +326,21 @@ def create_app(
             if any(len(str(item.get(key) or '')) > 500 for key in item):
                 raise HTTPException(status_code=400, detail='Revisá los datos de los pedidos: hay un campo demasiado largo.')
             try:
-                quantity = int(item.get('cantidad') or 0)
-                if quantity < 1 or quantity > 100 or total + quantity > 100:
+                quantity = cantidad_etiquetas(item.get('cantidad'))
+                if quantity < 1 or quantity > 100:
                     raise ValueError('Cantidad fuera de rango.')
                 labels = preparar_remitos(str(item['remito']), quantity, set())
             except (TypeError, ValueError):
                 raise HTTPException(status_code=400, detail='Revisá el remito y la cantidad de etiquetas.') from None
             total += quantity
+            if total > 100:
+                raise HTTPException(status_code=400, detail='Podés crear hasta 100 etiquetas por lote.')
+            if str(item.get('altura') or '').strip() and not altura_valida(item['altura']):
+                raise HTTPException(status_code=400, detail='Revisá la altura. Si no la conocés, podés dejarla vacía.')
             for label in labels:
                 if label.remito in seen:
                     raise HTTPException(status_code=400, detail=f'El remito {label.remito} está repetido en el lote.')
                 seen.add(label.remito)
-        if total > 100:
-            raise HTTPException(status_code=400, detail='Podés crear hasta 100 etiquetas por lote.')
         try:
             return await asyncio.to_thread(label_manager.create, body.request_id, body.pedidos)
         except ValueError as exc:

@@ -118,13 +118,11 @@ async def seleccionar_flex(context, base, referer, token, cliente, origen, desti
 
 
 async def _poner(page, name, value, *, required=False):
-    locator = page.locator(f'[name="{name}"]').first
-    if not await locator.count():
-        if required or value:
-            raise ErrorEtiqueta(f'No encontré el campo {name} en el formulario de Epresis.')
-        return
     if not value and not required:
         return
+    locator = page.locator(f'[name="{name}"]').first
+    if not await locator.count():
+        raise ErrorEtiqueta(f'No encontré el campo {name} en el formulario de Epresis.')
     tag = await locator.evaluate('(el) => el.tagName.toLowerCase()')
     if tag == 'select':
         options = await locator.evaluate('(el) => Array.from(el.options, o => ({value:o.value, text:o.text.trim()}))')

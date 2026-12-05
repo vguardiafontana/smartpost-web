@@ -103,11 +103,8 @@ $('etiquetasSearch').addEventListener('click',async()=>{
   const text=$('etiquetasInput').value.trim();if(!text)return toast('Pegá al menos un pedido.');
   $('etiquetasSearch').disabled=true;$('etiquetasCreate').classList.add('hidden');$('etiquetasOrders').innerHTML='';$('etiquetasSearchStatus').textContent='Buscando pedidos…';
   try{
-    const data=await api('/api/search-guides',{method:'POST',body:JSON.stringify({text})});
-    etiquetasRows=(data.rows||[]).filter(row=>!row.error).map(source=>{
-      const row={...source,cantidad:1};if(!row.calle&&row.domicilio){const match=String(row.domicilio).trim().match(/^(.*?)\s+(\d+[a-zA-Z]?)$/);row.calle=match?match[1]:row.domicilio;if(match&&!row.altura)row.altura=match[2]}
-      return row;
-    });
+    const data=await api('/api/etiquetas/buscar',{method:'POST',body:JSON.stringify({text})});
+    etiquetasRows=(data.rows||[]).filter(row=>!row.error).map(row=>({...row,cantidad:1}));
     $('etiquetasOrders').innerHTML=etiquetasRows.map((row,i)=>`<div class="row etiqueta-order" data-index="${i}"><strong>Pedido ${esc(row.entrada||row.guia||'')}</strong>${etiquetasFields.map(([key,label])=>`<label>${esc(label)}<input data-label-field="${key}" type="${key==='cantidad'?'number':'text'}" ${key==='cantidad'?'min="1" max="100"':''} value="${esc(row[key]??'')}"></label>`).join('')}</div>`).join('');
     const missing=(data.rows||[]).filter(row=>row.error).map(row=>row.entrada||'Pedido');
     $('etiquetasSearchStatus').textContent=`${etiquetasRows.length} pedido(s) encontrado(s).`+(missing.length?' No encontrados: '+missing.join(', '):'');

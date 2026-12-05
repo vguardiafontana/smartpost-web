@@ -13,6 +13,7 @@ from playwright.async_api import async_playwright
 from app.core.config import epresis_settings, resolve_path
 from app.descarga.epresis_api import EpresisAPI
 from app.core.async_utils import ordered_map
+from app.etiquetas.preparacion import altura_valida, direccion_etiqueta
 from app.cambio_estado.service import (
     extract_identifiers,
     _filter_guide,
@@ -900,7 +901,7 @@ async def _photo_from_show(page, labeled: dict[str, str]) -> bool:
     except Exception:
         return False
 
-def _details_from_row(row: dict, guide: str) -> dict[str, str]:
+def _details_from_row(row: dict, guide: str, *, for_labels: bool = False) -> dict[str, str]:
     cliente = row.get("cliente") if isinstance(row.get("cliente"), dict) else {}
     comprador = row.get("comprador") if isinstance(row.get("comprador"), dict) else {}
     datos = row.get("datos_envios") if isinstance(row.get("datos_envios"), dict) else {}
@@ -915,6 +916,13 @@ def _details_from_row(row: dict, guide: str) -> dict[str, str]:
         comprador.get("full_address"), row.get("domicilio"), row.get("comprador_domicilio"),
         _deep_first(row, "fullAddress", "direccion", "direccion_completa")
     )
+    if for_labels:
+        height = next((number for value in (
+            comprador.get("altura"), comprador.get("numero"), row.get("altura"),
+            _deep_first(row, "domicilio_altura", "comprador_altura", "direccion_numero"),
+            _get_nested(row, ("dato_flex", "altura"), ("dato_flex", "street_number")),
+        ) if (number := altura_valida(value)) and number != "0"), "")
+        full_address = full_address or _deep_first(row, "street_address", "address_line")
     if not full_address:
         full_address = " ".join(x for x in (street, height) if x).strip()
 
@@ -975,7 +983,7 @@ def _details_from_row(row: dict, guide: str) -> dict[str, str]:
         "codigo_postal": _first(comprador.get("cp"), row.get("cp_comprador"), row.get("cp"), _get_nested(row, ("dato_flex", "cp")), _deep_first(row, "codigoPostal", "codigo_postal")),
         "telefono": _first(comprador.get("celular"), row.get("celular"), row.get("telefono"), _get_nested(row, ("dato_flex", "tel")), _deep_first(row, "telefonoDestinatario", "telefono_comprador")),
         "estado": state_text,
-        "foto": "Sí" if _photo_from_payload(row) else "No",
+        "foto": "Sí" if not for_labels and _photo_from_payload(row) else "No",
         "distribuidor_raw": _first(row.get("distribuidor"), row.get("distribuidor_nombre"), _deep_first(row, "nombreDistribuidor")),
     }
 
@@ -1005,13 +1013,36 @@ def _merge_show(details: dict[str, str], labeled: dict[str, str]) -> dict[str, s
     return details
 
 
+def _label_details(details: dict[str, str], labeled: dict[str, str]) -> dict[str, str]:
+    # Exact aliases avoid picking up the sender's address or a client's number.
+    fields = {_norm(key): _s(value) for key, value in labeled.items()}
+    calle = _first(details.get("calle"), fields.get("COMPRADOR CALLE"),
+                   fields.get("CALLE DESTINATARIO"), fields.get("CALLE"))
+    altura = _first(details.get("altura"), altura_valida(fields.get("COMPRADOR ALTURA")),
+                    altura_valida(fields.get("ALTURA DESTINATARIO")), altura_valida(fields.get("ALTURA")))
+    domicilio = _first(fields.get("DOMICILIO DESTINATARIO"), fields.get("DIRECCION DESTINATARIO"),
+                       fields.get("DOMICILIO"), fields.get("DIRECCION"), details.get("domicilio"))
+    details["calle"], details["altura"] = direccion_etiqueta(calle, altura, domicilio)
+    for key, names, pattern in (
+        ("piso", ("COMPRADOR PISO", "PISO"), r"piso"),
+        ("dpto", ("COMPRADOR DPTO", "DPTO", "DEPTO", "DEPARTAMENTO"), r"de?pto\.?|departamento"),
+    ):
+        if not details.get(key):
+            suffix = re.match(
+                rf"{re.escape(details['calle'])}\b.*?\s+(?:{pattern})\s*[:.]?\s+([\w°º/-]+)",
+                domicilio, re.IGNORECASE,
+            )
+            details[key] = _first(*(fields.get(name) for name in names), suffix.group(1) if suffix else "")
+    return details
+
+
 def _exact_registry_identity(dni_key: str, excel_dist: dict) -> bool:
     """Only an unambiguous registry row for the guide's DNI is trustworthy."""
     return bool(dni_key and excel_dist and excel_dist.get("phone")
                 and excel_dist.get("dni") == dni_key and not excel_dist.get("ambiguous"))
 
 
-async def search_shipments(cfg: dict, identifiers: list[str], logger) -> list[dict[str, str]]:
+async def search_shipments(cfg: dict, identifiers: list[str], logger, *, for_labels: bool = False) -> list[dict[str, str]]:
     """Búsqueda masiva no destructiva de guía/remito/Guía Agente."""
     from app.descarga.auth import ensure_authenticated, extract_csrf_token
     settings = epresis_settings(cfg)
@@ -1075,9 +1106,23 @@ async def search_shipments(cfg: dict, identifiers: list[str], logger) -> list[di
                         continue
                     seen_guides.add(guide)
                     row = await _filter_guide(api, guide) or {}
-                    details = _details_from_row(row, guide)
+                    details = _details_from_row(row, guide, for_labels=for_labels)
                     details["entrada"] = value
                     details["tipo_detectado"] = resolved.detected_type
+
+                    if for_labels:
+                        labeled = {}
+                        required = ("cliente", "remito", "destinatario", "calle", "altura", "localidad", "provincia", "codigo_postal")
+                        if any(not details.get(field) for field in required):
+                            try:
+                                show_url = settings["base_url"].rstrip("/") + f"/guias/editar-guia-v2/show/{guide}"
+                                await page.goto(show_url, wait_until="domcontentloaded", timeout=settings["request_timeout_ms"])
+                                labeled = await _scrape_labeled_values(page)
+                                _merge_show(details, labeled)
+                            except Exception as exc:
+                                logger.warning("[ETIQUETAS] No pude completar show/%s: %s", guide, exc)
+                        out.append(_label_details(details, labeled))
+                        continue
 
                     # Completar datos que el filtro no exponga usando el show ya conocido.
                     # También tomamos el enlace REAL del nombre del distribuidor; Epresis

@@ -52,7 +52,8 @@ class EtiquetasBrowserTest(unittest.IsolatedAsyncioTestCase):
             await context.route('**/*', route_handler)
             page = await context.new_page()
             pedido = {'cliente_id': '1', 'cliente': 'Cliente prueba', 'destinatario': 'Persona prueba',
-                      'calle': 'Calle prueba', 'provincia': 'Provincia', 'localidad': 'Localidad', 'codigo_postal': '1759'}
+                      'calle': 'Calle prueba', 'altura': '1420', 'provincia': 'Provincia',
+                      'localidad': 'Localidad', 'codigo_postal': '1759'}
             with tempfile.TemporaryDirectory() as folder, \
                  patch('app.etiquetas.service.remito_existe', new=AsyncMock(return_value=False)), \
                  patch('app.etiquetas.service.seleccionar_flex', new=AsyncMock(return_value=('1010', '10'))):
@@ -67,11 +68,13 @@ class EtiquetasBrowserTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(requests[0][1]['_token'], ['simulado'])
                 self.assertEqual(requests[1][1]['precio[]'], ['2500'])
                 self.assertEqual(requests[1][1]['totalFlete'], ['2500'])
+                self.assertEqual(requests[1][1]['altura'], ['1420'])
                 saved = []
                 with patch('app.etiquetas.service.capturar_png', new=AsyncMock(side_effect=RuntimeError('Error de imagen'))):
                     fallback = await _crear_una(page, context, SimpleNamespace(),
                         {'base_url': 'https://example.invalid', 'request_timeout_ms': 5000},
-                        pedido, '123456-02', folder, lambda _: None, saved.append)
+                        {**pedido, 'altura': '0'}, '123456-02', folder, lambda _: None, saved.append)
+                self.assertEqual(requests[-1][1]['altura'], ['0'])
                 self.assertEqual(saved[0]['guia'], '12345')
                 self.assertEqual(fallback['png'], '')
                 self.assertIn('Error de imagen', fallback['png_error'])
