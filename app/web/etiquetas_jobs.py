@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 from app.core.config import load_config, resolve_path
 from app.etiquetas.preparacion import altura_valida, cantidad_etiquetas
-from app.etiquetas.service import crear_etiquetas, url_etiquetas
+from app.etiquetas.service import ErrorEtiqueta, crear_etiquetas, url_etiquetas
 from app.web.report_jobs import _FileReportStore, _PostgresReportStore
 
 
@@ -189,5 +189,7 @@ class LabelJobs:
                     job = self.store.get(job_id)
                     job.update(status='completed', message='Etiquetas listas.')
                     self._save(job)
+        except ErrorEtiqueta as exc:
+            update(status='failed', message='No se pudo completar el lote.', error=str(exc)[:600])
         except Exception as exc:
             update(status='failed', message='La creación se interrumpió. Revisá las guías creadas antes de reintentar.', error=str(exc)[:600])

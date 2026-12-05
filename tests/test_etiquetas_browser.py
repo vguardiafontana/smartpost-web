@@ -8,11 +8,69 @@ from types import SimpleNamespace
 from urllib.parse import parse_qs
 from unittest.mock import AsyncMock, patch
 
-from app.etiquetas.service import _crear_una
+from app.etiquetas.service import ErrorEtiqueta, _crear_una, _guardar_guia
 
 
 @unittest.skipUnless(os.environ.get('SMARTPOST_TEST_CHROMIUM'), 'Chromium de prueba no configurado')
 class EtiquetasBrowserTest(unittest.IsolatedAsyncioTestCase):
+    async def test_guardado_sin_numero_recupera_la_guia_sin_reenviar_el_formulario(self):
+        from playwright.async_api import async_playwright
+
+        base = 'https://example.invalid'
+        remito = '123-01'
+        saves = []
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(executable_path=os.environ['SMARTPOST_TEST_CHROMIUM'])
+            page = await browser.new_page()
+
+            async def epresis(route):
+                if route.request.method == 'POST':
+                    saves.append(route.request.post_data)
+                    await route.fulfill(json={'status': 1})
+                else:
+                    await route.fulfill(content_type='text/html; charset=utf-8', body='''
+                        <form action="/guias/store_multiitems/" method="POST">
+                            <input name="calle" required>
+                            <input name="rto_cliente" value="123-01">
+                            <button>Guardar guía</button>
+                        </form>''')
+
+            await page.route('**/*', epresis)
+            await page.goto(base)
+            with patch('app.etiquetas.service.remito_existe', new=AsyncMock(return_value='987')) as lookup:
+                with self.assertRaisesRegex(ErrorEtiqueta, 'calle.*No se envió'):
+                    await _guardar_guia(page, None, base, remito, 3000, lambda _: None)
+                self.assertEqual(saves, [])
+                lookup.assert_not_awaited()
+                await page.locator('[name=calle]').fill('Calle de prueba')
+                guide = await _guardar_guia(page, None, base, remito, 3000, lambda _: None, token='simulado')
+                self.assertEqual(guide, '987')
+                self.assertEqual(len(saves), 1)
+                self.assertEqual(parse_qs(saves[0])['_token'], ['simulado'])
+                lookup.assert_awaited_once_with(None, remito, devolver_guia=True)
+            await browser.close()
+
+    async def test_guardado_rechazado_muestra_el_motivo(self):
+        from playwright.async_api import async_playwright
+
+        base = 'https://example.invalid'
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(executable_path=os.environ['SMARTPOST_TEST_CHROMIUM'])
+            page = await browser.new_page()
+            await page.route('**/guias/store_multiitems', lambda route: route.fulfill(
+                status=422, json={'message': 'Error de validación', 'errors': {'cp': ['Código postal no válido']}}))
+            await page.route(base + '/', lambda route: route.fulfill(content_type='text/html', body='''
+                <button onclick="fetch('/guias/store_multiitems', {method:'POST'})">Guardar</button>'''))
+            await page.goto(base)
+            with patch('app.etiquetas.service.remito_existe', new=AsyncMock()) as lookup:
+                with self.assertRaisesRegex(ErrorEtiqueta, 'Código postal no válido'):
+                    await _guardar_guia(page, None, base, '123-01', 3000, lambda _: None)
+                await page.set_content('<button onclick="alert(\'Seleccioná el servicio\')">Guardar</button>')
+                with self.assertRaisesRegex(ErrorEtiqueta, 'No se detectó.*Seleccioná el servicio'):
+                    await _guardar_guia(page, None, base, '123-01', 500, lambda _: None)
+                lookup.assert_not_awaited()
+            await browser.close()
+
     async def test_creacion_simulada_y_png(self):
         from playwright.async_api import async_playwright
         html = '''<meta name="csrf-token" content="simulado"><form>

@@ -7,7 +7,7 @@ import logging
 import math
 import re
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from app.etiquetas.preparacion import preparar_remitos
 from app.etiquetas.resultado import GuardadoSinConfirmar, guia_guardada
@@ -38,7 +38,7 @@ async def _json(response, accion):
         try:
             data = await response.json()
             if isinstance(data, dict):
-                raw = data.get('message') or data.get('text') or data.get('errors')
+                raw = data.get('errors') or data.get('message') or data.get('text')
                 if isinstance(raw, str):
                     detail = raw[:400]
                 elif isinstance(raw, dict):
@@ -245,6 +245,112 @@ async def capturar_png(page, base, guia, carpeta):
     return target
 
 
+async def _guardar_guia(page, api, base, remito, timeout, on_status, *, token=''):
+    button = page.get_by_role('button', name=re.compile(r'^guardar(?:\s+(?:gu[ií]a|env[ií]o))?$', re.I))
+    if await button.count() != 1:
+        raise ErrorEtiqueta(f'No pude identificar el botón Guardar de Epresis. No se envió el remito {remito}.')
+    form = await button.evaluate("""(el, token) => {
+      const form = el.form || el.closest('form') || document.querySelector('[name="bulto[]"]')?.form;
+      if (form && token) {
+        let field = form.querySelector('input[name="_token"]');
+        if (!field) {
+          field = document.createElement('input');
+          field.type = 'hidden';
+          field.name = '_token';
+          form.append(field);
+        }
+        if (!field.value) field.value = token;
+      }
+      const fields = !form || form.noValidate || el.formNoValidate ? [] : [...form.elements]
+        .filter(field => field.name && field.willValidate && !field.validity.valid)
+        .map(field => field.name);
+      return {fields, action: form?.getAttribute('action') ? form.action : ''};
+    }""", token)
+    if form['fields']:
+        fields = ', '.join(dict.fromkeys(form['fields']))
+        raise ErrorEtiqueta(f'Epresis requiere corregir estos campos: {fields}. No se envió el remito {remito}.')
+    origin = urlsplit(base)
+    action = urlsplit(form['action'])
+    paths = {'/guias/store_multiitems'}
+    if (action.scheme, action.netloc) == (origin.scheme, origin.netloc) and action.path not in {
+        '/guias/nueva-guia-v2', '/guias/calcularImporteOnLine',
+    }:
+        paths.add(action.path.rstrip('/'))
+
+    def is_save(request):
+        url = urlsplit(request.url)
+        return (request.method == 'POST' and (url.scheme, url.netloc) == (origin.scheme, origin.netloc)
+                and url.path.rstrip('/') in paths)
+
+    sent = False
+    dialogs = []
+
+    def track(request):
+        nonlocal sent
+        if is_save(request):
+            sent = True
+
+    async def dismiss_dialog(dialog):
+        dialogs.append(dialog.message[:250])
+        await dialog.dismiss()
+
+    page.on('request', track)
+    page.on('dialog', dismiss_dialog)
+    try:
+        async with page.expect_response(lambda response: is_save(response.request), timeout=timeout) as pending:
+            await button.click(timeout=timeout)
+        response = await pending.value
+    except Exception as exc:
+        if not sent:
+            detail = f' Epresis mostró: {dialogs[-1]}' if dialogs else ''
+            raise ErrorEtiqueta(f'No se detectó el envío del formulario de Epresis para el remito {remito}.{detail}') from exc
+        return await _verificar_guardado(api, remito, on_status, exc)
+    finally:
+        page.remove_listener('request', track)
+        page.remove_listener('dialog', dismiss_dialog)
+
+    if response.status == 419:
+        raise ErrorEtiqueta(f'La sesión de Epresis venció antes de guardar {remito}. Volvé a intentar.')
+    if response.status in {401, 403, 422}:
+        await _json(response, f'Guardar guía del remito {remito}')
+    try:
+        data = await _json(response, 'Guardar guía')
+    except ErrorEtiqueta as exc:
+        return await _verificar_guardado(api, remito, on_status, exc)
+    if isinstance(data, dict) and str(data.get('status')) in {'0', 'False'}:
+        detail = str(data.get('text') or data.get('message') or 'Epresis rechazó los datos del formulario.')[:300]
+        raise ErrorEtiqueta(f'Epresis rechazó la guía para {remito}. {detail}')
+    try:
+        return guia_guardada(data)
+    except GuardadoSinConfirmar as exc:
+        return await _verificar_guardado(api, remito, on_status, exc)
+
+
+async def _verificar_guardado(api, remito, on_status, error):
+    """Busca el remito exacto cuando se perdió la confirmación del guardado."""
+    on_status(f'Verificando en Epresis si se guardó el remito {remito}…')
+    logger = logging.getLogger(__name__)
+    logger.warning('Respuesta de guardado inconclusa para %s (%s)', remito, type(error).__name__)
+    verified = False
+    for attempt in range(2):
+        if attempt:
+            await asyncio.sleep(1)
+        try:
+            guide = await remito_existe(api, remito, devolver_guia=True)
+        except Exception:
+            logger.exception('No pude verificar el guardado del remito %s', remito)
+        else:
+            verified = True
+            if guide:
+                return guide
+    detail = f' Última respuesta: {error}' if isinstance(error, ErrorEtiqueta) else ''
+    verification = ('La búsqueda del remito todavía no muestra una guía.' if verified
+                    else 'No pude consultar el remito en Epresis para verificarlo.')
+    raise GuardadoSinConfirmar(
+        f'Se intentó enviar {remito}, pero Epresis no confirmó el guardado. {verification}{detail}'
+    ) from error
+
+
 async def _crear_una(page, context, api, settings, pedido, remito, carpeta, on_status, on_created=None, *, reutilizar=False):
     base, timeout = settings['base_url'].rstrip('/'), int(settings.get('request_timeout_ms', 30000))
     if reutilizar:
@@ -309,19 +415,8 @@ async def _crear_una(page, context, api, settings, pedido, remito, carpeta, on_s
         await _poner(page, name, value, required=True)
     on_status(f'{remito}: calculando el importe en Epresis…')
     await calcular_importe(page, timeout, token)
-    # El clic puede crear una guía aunque falle la conexión. Nunca se repite automáticamente.
-    try:
-        async with page.expect_response(lambda r: '/guias/store_multiitems' in r.url, timeout=timeout) as pending:
-            await page.get_by_role('button', name=re.compile(r'^guardar$', re.I)).click(timeout=timeout)
-        saved = await pending.value
-        data = await _json(saved, 'Guardar guía')
-        if isinstance(data, dict) and str(data.get('status', '')) != '1':
-            detail = data.get('text') or data.get('message') or 'Epresis no confirmó la operación.'
-            raise ErrorEtiqueta(f'Guardar guía: {str(detail)[:400]}')
-        guia = guia_guardada(data)
-    except Exception as exc:
-        detail = f' Detalle: {exc}' if isinstance(exc, ErrorEtiqueta) else ''
-        raise GuardadoSinConfirmar(f'No pude confirmar si se creó {remito}. Buscalo en Epresis antes de volver a intentarlo.{detail}') from exc
+    on_status(f'{remito}: guardando la guía en Epresis…')
+    guia = await _guardar_guia(page, api, base, remito, timeout, on_status, token=token)
     on_status(f'Guía {guia} creada. Preparando PNG…')
     return await _preparar_resultado(page, base, guia, remito, carpeta, on_created)
 
