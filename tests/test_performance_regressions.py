@@ -11,6 +11,17 @@ from app.procesamiento.rules import EXPECTED_HEADERS, normalize_key
 from app.reportes.portable_report import _copy_cell_style
 
 
+def test_seller_resolution_keeps_ambiguity_and_alias_evidence():
+    from app.procesamiento.rules import resolve_seller_from_rows
+    aliases = {'TIENDA UNO': 'SELLER A', 'TIENDA DOS': 'SELLER A'}
+    rows = [{'Cliente': 'Tienda uno', 'Empresa': 'Seller A'},
+            {'Cliente': 'Tienda dos', 'Empresa': 'Seller A'}] * 500
+    seller, evidence = resolve_seller_from_rows(rows, aliases)
+    assert seller == 'SELLER A' and evidence['Cliente'] == ['SELLER A']
+    with pytest.raises(ValueError, match='ambiguo'):
+        resolve_seller_from_rows([{'Cliente': 'Uno'}, {'Cliente': 'Dos'}], {})
+
+
 def original_mapping(headers, rows):
     # Contrato anterior: primera columna duplicada gana, filas vacías se omiten.
     columns = {}; duplicates = []

@@ -20,6 +20,8 @@ export function createEngine(folder, event, { socketFactory = makeWASocket, auth
   let closed = false;
   const destinations = new Map();
   const messages = new Map();
+  let groupCache, groupCacheUntil = 0, groupFetch;
+  const invalidateGroups = () => { groupCache = undefined; groupCacheUntil = 0; };
   // Baileys puede completar el emparejamiento sin actualizar registered todavía.
   const paired = () => Boolean(auth.state.creds.registered ||
     (auth.state.creds.me?.id && auth.state.creds.account));
@@ -34,7 +36,7 @@ export function createEngine(folder, event, { socketFactory = makeWASocket, auth
     ++generation;
     clearTimeout(retry);
     destinations.clear();
-    messages.clear();
+    invalidateGroups();
     const old = socket;
     socket = undefined;
     if (old) await old.end(undefined);
@@ -48,12 +50,15 @@ export function createEngine(folder, event, { socketFactory = makeWASocket, auth
       auth: auth.state, logger: silent, connectTimeoutMs: 25000, defaultQueryTimeoutMs: 25000,
       ...(version ? { version } : {}),
       syncFullHistory: false, shouldSyncHistoryMessage: () => false,
+      cachedGroupMetadata: async jid => groupCacheUntil > Date.now() ? groupCache?.[jid] : undefined,
       getMessage: async key => {
         const item = messages.get(key.id);
         return item?.destinations.has(jidNormalizedUser(key.remoteJid)) ? item.message : undefined;
       },
     });
     socket = client;
+    client.ev.on('groups.update', invalidateGroups);
+    client.ev.on('group-participants.update', invalidateGroups);
     client.ev.on('creds.update', patch => {
       if (current !== generation || closed) return;
       Object.assign(auth.state.creds, patch);
@@ -131,6 +136,28 @@ export function createEngine(folder, event, { socketFactory = makeWASocket, auth
     return socket;
   }
 
+  async function fetchGroups(client, force = false) {
+    if (!force && groupCache && groupCacheUntil > Date.now()) return groupCache;
+    const current = generation;
+    if (!groupFetch || groupFetch.generation !== current) {
+      const promise = client.groupFetchAllParticipating();
+      groupFetch = { generation: current, promise };
+    }
+    const pending = groupFetch;
+    try {
+      const groups = await pending.promise;
+      if (current !== generation) throw new ProtocolError('RECONNECTING', 'pre_dispatch', true);
+      groupCache = groups;
+      groupCacheUntil = Date.now() + 60000;
+      return groups;
+    } catch (error) {
+      if (current !== generation) throw new ProtocolError('RECONNECTING', 'pre_dispatch', true);
+      throw error;
+    } finally {
+      if (groupFetch === pending) groupFetch = undefined;
+    }
+  }
+
   if (paired()) start();
   return {
     status: () => state,
@@ -163,11 +190,16 @@ export function createEngine(folder, event, { socketFactory = makeWASocket, auth
       reconnects = 0;
       return start();
     },
-    groups: () => listGroups(requireOnline()),
+    groups: () => { const client = requireOnline(); return listGroups(client, force => fetchGroups(client, force)); },
     async resolve(destination) {
       const client = requireOnline();
       const current = generation;
-      const resolved = await resolveDestination(client, destination);
+      let resolved;
+      try { resolved = await resolveDestination(client, destination, force => fetchGroups(client, force)); }
+      catch (error) {
+        if (current !== generation) throw new ProtocolError('RECONNECTING', 'pre_dispatch', true);
+        throw error;
+      }
       if (current !== generation) throw new ProtocolError('RECONNECTING', 'pre_dispatch', true);
       destinations.set(resolved.jid, resolved);
       if (destinations.size > 500) destinations.delete(destinations.keys().next().value);
@@ -177,12 +209,13 @@ export function createEngine(folder, event, { socketFactory = makeWASocket, auth
     async send(method, args) {
       const client = requireOnline();
       const dest = destinations.get(args.id_opaco);
-      if (!dest) throw new ProtocolError('DESTINATION_EXPIRED');
+      if (!dest) throw new ProtocolError('DESTINATION_EXPIRED', 'pre_dispatch', true);
       return send(client, method, args, dest, event, messages);
     },
     async close() {
       closed = true;
       await stop();
+      messages.clear();
       auth.close();
     },
   };

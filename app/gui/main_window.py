@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.gui.date_defaults import follow_business_date
+from app.gui.splitters import panel_splitter
 from app.core.config import load_config, resolve_path, report_seller_configs
 from app.reportes.desktop_sellers import apply_desktop_sellers
 from app.gui.report_sellers_dialog import ReportSellersDialog
@@ -192,14 +193,14 @@ class MainWindow(QMainWindow):
             self.stage_labels[key]=state; sg.addWidget(name,0,i); sg.addWidget(state,1,i)
         self.progress=QProgressBar(); self.progress.setRange(0,100); self.progress.setValue(0); sg.addWidget(self.progress,2,0,1,4); root.addWidget(stages)
 
-        body=QHBoxLayout(); logs_box=QGroupBox("Actividad en tiempo real"); lv=QVBoxLayout(logs_box)
+        body=panel_splitter(Qt.Horizontal); logs_box=QGroupBox("Actividad en tiempo real"); lv=QVBoxLayout(logs_box)
         self.logs=QTextEdit(); self.logs.setReadOnly(True); self.logs.setLineWrapMode(QTextEdit.NoWrap); self.logs.setStyleSheet("font-family:Consolas,monospace;font-size:11px;")
-        lv.addWidget(self.logs); body.addWidget(logs_box,2)
+        lv.addWidget(self.logs); body.addWidget(logs_box)
         summary_box=QGroupBox("Resumen por seller"); sv=QVBoxLayout(summary_box)
         self.summary=QTableWidget(0,4); self.summary.setHorizontalHeaderLabels(["Seller","Epresis","Reporte","WhatsApp"])
         self.summary.horizontalHeader().setSectionResizeMode(0,QHeaderView.Stretch)
         for c in (1,2,3): self.summary.horizontalHeader().setSectionResizeMode(c,QHeaderView.ResizeToContents)
-        self.summary.verticalHeader().setVisible(False); sv.addWidget(self.summary); body.addWidget(summary_box,3); root.addLayout(body,1)
+        self.summary.verticalHeader().setVisible(False); sv.addWidget(self.summary); body.addWidget(summary_box); body.setSizes([400, 600]); root.addWidget(body,1)
         return page
 
     def _toggle_whatsapp_archive(self, mode="auto"):

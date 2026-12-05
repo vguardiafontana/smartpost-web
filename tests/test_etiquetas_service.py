@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from app.etiquetas.service import ErrorEtiqueta, remito_existe, seleccionar_flex, url_etiqueta
+from app.etiquetas.service import ErrorEtiqueta, calcular_importe, remito_existe, seleccionar_flex, url_etiqueta
 
 
 def respuesta(data, status=200):
@@ -10,6 +10,19 @@ def respuesta(data, status=200):
 
 
 class ServiciosTest(unittest.IsolatedAsyncioTestCase):
+    async def test_calculo_incompleto_no_se_aplica(self):
+        page = SimpleNamespace(evaluate=AsyncMock(return_value={'status': 200, 'text': '{"status":"1","message":{}}'}))
+        with self.assertRaisesRegex(ErrorEtiqueta, 'No se guardó la guía'):
+            await calcular_importe(page, 5000)
+        self.assertEqual(page.evaluate.await_count, 1)
+
+    async def test_calculo_muestra_error_de_epresis_sin_guardar(self):
+        page = SimpleNamespace(evaluate=AsyncMock(return_value={
+            'status': 200, 'text': '{"status":"0","message":"Servicio no disponible"}'}))
+        with self.assertRaisesRegex(ErrorEtiqueta, 'Servicio no disponible.*No se guardó la guía'):
+            await calcular_importe(page, 5000)
+        self.assertEqual(page.evaluate.await_count, 1)
+
     async def test_usa_1010_solo_si_no_hay_flex_en_origen(self):
         post = AsyncMock(side_effect=[respuesta([]), respuesta([{'id': 10, 'descripcion': 'FLEX'}])])
         cp, servicio = await seleccionar_flex(SimpleNamespace(request=SimpleNamespace(post=post)),

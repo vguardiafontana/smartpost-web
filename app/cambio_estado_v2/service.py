@@ -495,7 +495,84 @@ async def _prefetch_distributors(context, api, items, base, csrf, referer, timeo
     return [(row, hint, exact.get(hint.get('code'), {})) for row, hint in zip(rows, hints)]
 
 
-async def change_state_v2(cfg: dict, identifiers: list[str], state_id: int, logger, selected_date=None) -> list[dict[str, Any]]:
+def preparar_grupos(grupos):
+    """Valida y aplana grupos antes de abrir el navegador."""
+    pairs = []
+    for group in grupos:
+        try:
+            state = int(group['state_id'])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError('Elegí un estado válido para cada grupo.') from exc
+        if state not in STATE_BY_ID:
+            raise ValueError('Elegí un estado válido para cada grupo.')
+        for value in group.get('identifiers') or []:
+            value = _s(value)
+            if value:
+                pairs.append((value, state))
+    if not pairs:
+        raise ValueError('Pegá al menos un número de pedido.')
+    states_by_input = defaultdict(set)
+    for value, state in pairs:
+        states_by_input[value].add(state)
+    conflicts = [value for value, states in states_by_input.items() if len(states) > 1]
+    if conflicts:
+        raise ValueError('Un pedido figura en más de un estado: ' + ', '.join(conflicts[:10]))
+    return pairs
+
+
+def clasificar_resueltos(items, states, selected_date):
+    """Detecta también conflictos entre guía/remito que refieran al mismo pedido."""
+    by_guide = defaultdict(set)
+    for item, state in zip(items, states):
+        if item.get('resolution_status') == 'resolved' and item.get('retiro_id'):
+            by_guide[int(item['retiro_id'])].add(state)
+    seen, resolved = set(), []
+    for item, state in zip(items, states):
+        item['target_state_id'] = state
+        item['target_state'] = STATE_BY_ID[state]
+        item['selected_date'] = selected_date
+        rid = item.get('retiro_id')
+        if item.get('resolution_status') != 'resolved' or not rid:
+            continue
+        rid = int(rid)
+        if len(by_guide[rid]) > 1:
+            item['resolution_status'] = 'error'
+            item['message'] = 'El mismo pedido figura en varios estados. No se cambió.'
+        elif rid in seen:
+            item['resolution_status'] = 'duplicate'
+            item['message'] = 'La misma guía ya fue incluida en este lote.'
+        else:
+            seen.add(rid)
+            try:
+                same = item.get('current_state_id') not in (None, '') and int(item['current_state_id']) == state
+            except (TypeError, ValueError):
+                same = False
+            if not same and _s(item.get('current_state')):
+                same = _s(item['current_state']).casefold() == _s(STATE_BY_ID[state]).casefold()
+            if same:
+                item['change_status'] = 'already_assigned'
+                item['change_message'] = 'Estado ya asignado.'
+            else:
+                resolved.append(item)
+    return resolved
+
+
+def agrupar_planillas_estados(by_planilla):
+    grouped = defaultdict(list)
+    for planilla, items in by_planilla.items():
+        for item in items:
+            if not item.get('change_status'):
+                grouped[(planilla, int(item['target_state_id']))].append(item)
+    return grouped
+
+
+async def change_states_v2(cfg, grupos, logger, selected_date=None):
+    pairs = preparar_grupos(grupos)
+    return await change_state_v2(cfg, [item for item, _ in pairs], pairs[0][1], logger,
+                                 selected_date=selected_date, assignments=[state for _, state in pairs])
+
+
+async def change_state_v2(cfg: dict, identifiers: list[str], state_id: int, logger, selected_date=None, *, assignments=None) -> list[dict[str, Any]]:
     """Cambio de estado por Rendición de Chofer, agrupado por planilla.
 
     Seguridad operativa:
@@ -510,6 +587,9 @@ async def change_state_v2(cfg: dict, identifiers: list[str], state_id: int, logg
 
     if int(state_id) not in STATE_BY_ID:
         raise RuntimeError(f"Estado no permitido/desconocido: {state_id}")
+    states = list(assignments) if assignments is not None else [int(state_id)] * len(identifiers)
+    if len(states) != len(identifiers) or any(type(s) is not int or s not in STATE_BY_ID for s in states):
+        raise ValueError('El lote contiene estados inválidos.')
 
     settings = epresis_settings(cfg)
     ce = cfg.get("cambio_estado") or {}
@@ -545,7 +625,6 @@ async def change_state_v2(cfg: dict, identifiers: list[str], state_id: int, logg
             settings["guia_agente_search_path"] = str(ce.get("guia_agente_search_path") or "/tracker/searchByGuiaAgente")
 
             # 1. Resolver y deduplicar entradas.
-            seen: set[int] = set()
             resolved: list[dict[str, Any]] = []
             async def resolve_input(entry):
                 idx, value = entry
@@ -563,35 +642,8 @@ async def change_state_v2(cfg: dict, identifiers: list[str], state_id: int, logg
                     item = info.to_dict()
                 except Exception as exc:
                     item = {"input_value": value, "resolution_status": "error", "message": str(exc)}
-                rid = item.get("retiro_id")
-                if item.get("resolution_status") == "resolved" and rid:
-                    rid = int(rid)
-                    if rid in seen:
-                        item["resolution_status"] = "duplicate"
-                        item["message"] = "La misma guía ya fue incluida en este lote."
-                    else:
-                        seen.add(rid)
-                        current_state_id = item.get("current_state_id")
-                        current_state = _s(item.get("current_state"))
-                        target_state = _s(STATE_BY_ID[int(state_id)])
-                        same_state = False
-                        try:
-                            same_state = current_state_id not in (None, "") and int(current_state_id) == int(state_id)
-                        except Exception:
-                            same_state = False
-                        if not same_state and current_state:
-                            same_state = current_state.casefold() == target_state.casefold()
-                        if same_state:
-                            item["change_status"] = "already_assigned"
-                            item["change_message"] = "Estado ya asignado."
-                            logger.info(
-                                "[CAMBIO ESTADO V2] guía %s: el estado %s ya estaba asignado; no se realiza ningún cambio.",
-                                rid, target_state,
-                            )
-                        else:
-                            resolved.append(item)
-                item["selected_date"] = selected.isoformat()
                 results.append(item)
+            resolved = clasificar_resueltos(results, states, selected.isoformat())
 
             if not resolved:
                 return results
@@ -831,7 +883,7 @@ async def change_state_v2(cfg: dict, identifiers: list[str], state_id: int, logg
                     for item in route_probe_items:
                         rid = int(item["retiro_id"])
                         payload = _confirm_payload(
-                            csrf, seed_planilla, [rid], int(state_id), nro_rendicion, fecha, hora
+                            csrf, seed_planilla, [rid], int(item['target_state_id']), nro_rendicion, fecha, hora
                         )
                         status, data, raw_text = await _post_form_raw(
                             context, confirm_url, payload, rendition_url, timeout_ms
@@ -874,17 +926,17 @@ async def change_state_v2(cfg: dict, identifiers: list[str], state_id: int, logg
                     logger.warning("[CAMBIO ESTADO V2] Fallback Rendición: %s", exc)
 
             # 5. Confirmar una request masiva por planilla.
-            for planilla_id, items in by_planilla.items():
+            for (planilla_id, target_state_id), items in agrupar_planillas_estados(by_planilla).items():
                 valid_items = [x for x in items if not x.get("change_status")]
                 if not valid_items:
                     continue
                 retiro_ids = [int(x["retiro_id"]) for x in valid_items]
                 logger.info(
                     "[CAMBIO ESTADO V2] Planilla %s: confirmando %s pedido(s) → %s",
-                    planilla_id, len(retiro_ids), STATE_BY_ID[int(state_id)],
+                    planilla_id, len(retiro_ids), STATE_BY_ID[target_state_id],
                 )
                 payload = _confirm_payload(
-                    csrf, planilla_id, retiro_ids, int(state_id), nro_rendicion, fecha, hora
+                    csrf, planilla_id, retiro_ids, target_state_id, nro_rendicion, fecha, hora
                 )
                 try:
                     data = await _post_form(
@@ -933,9 +985,9 @@ async def change_state_v2(cfg: dict, identifiers: list[str], state_id: int, logg
         audit = {
             "created_at": datetime.now().isoformat(timespec="seconds"),
             "mode": "cambio_estado_v2_rendicion_chofer",
-            "state_id": int(state_id),
+            "state_id": int(state_id) if len(set(states)) == 1 else None,
             "selected_date": selected.isoformat(),
-            "state": STATE_BY_ID[int(state_id)],
+            "state": STATE_BY_ID[int(state_id)] if len(set(states)) == 1 else "Varios estados",
             "results": results,
         }
         (log_dir / f"cambio_estado_v2_{stamp}.json").write_text(
@@ -947,4 +999,4 @@ async def change_state_v2(cfg: dict, identifiers: list[str], state_id: int, logg
     return results
 
 
-__all__ = ["change_state_v2"]
+__all__ = ["change_state_v2", "change_states_v2"]

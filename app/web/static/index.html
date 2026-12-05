@@ -24,6 +24,7 @@
         <button data-step="composeStep" class="nav-button"><span aria-hidden="true">↗</span><span>Cambio de estado</span></button>
         <button data-step="searchStep" class="nav-button"><span aria-hidden="true">⌕</span><span>Búsqueda de guías</span></button>
         <button data-step="driverMessagesStep" class="nav-button"><span aria-hidden="true">✉</span><span>Mensajes a choferes</span></button>
+        <button data-step="denunciasStep" class="nav-button"><span aria-hidden="true">▤</span><span>Denuncias</span></button>
         <button data-step="reportsStep" class="nav-button"><span aria-hidden="true">▤</span><span>Reportes y Visitas</span></button>
         <button data-step="visitPhotosStep" class="nav-button"><span aria-hidden="true">▧</span><span>Visitas sin foto</span></button>
       </nav>
@@ -55,14 +56,29 @@
           <p>Consultá envíos, generá reportes y gestioná tus pedidos desde un mismo espacio.</p>
           <div class="welcome-note"><span class="connection-dot"></span> Tus procesos siguen trabajando aunque bloquees el celular.</div>
         </section>
-        <div class="section-label"><span>TUS HERRAMIENTAS</span><span>05 MÓDULOS</span></div>
+        <div class="section-label"><span>TUS HERRAMIENTAS</span><span>06 MÓDULOS</span></div>
         <div class="module-grid">
           <button id="openV2Btn" class="module-btn"><span class="module-number">01 / GESTIÓN <span aria-hidden="true">↗</span></span><strong>Cambio de estado v2</strong><span>Actualizá pedidos por rendición de choferes.</span><span class="module-open">Abrir módulo <span aria-hidden="true">→</span></span></button>
           <button id="openSearchBtn" class="module-btn"><span class="module-number">02 / CONSULTAS <span aria-hidden="true">⌕</span></span><strong>Búsqueda de guías</strong><span>Encontrá envíos por guía, remito o guía agente.</span><span class="module-open">Abrir módulo <span aria-hidden="true">→</span></span></button>
           <button id="openReportsBtn" class="module-btn"><span class="module-number">03 / ARCHIVOS <span aria-hidden="true">▤</span></span><strong>Reportes y Visitas</strong><span>Generá Excel y copiá los mensajes por seller.</span><span class="module-open">Abrir módulo <span aria-hidden="true">→</span></span></button>
           <button id="openVisitPhotosBtn" class="module-btn"><span class="module-number">04 / SEGUIMIENTO <span aria-hidden="true">▧</span></span><strong>Visitas sin foto</strong><span>Revisá las fotos pendientes en cada visita.</span><span class="module-open">Abrir módulo <span aria-hidden="true">→</span></span></button>
           <button id="openDriverMessagesBtn" class="module-btn"><span class="module-number">05 / MENSAJES <span aria-hidden="true">✉</span></span><strong>Mensajes a choferes</strong><span>Prepará un mensaje y abrilo en WhatsApp.</span><span class="module-open">Abrir módulo <span aria-hidden="true">→</span></span></button>
+          <button id="openDenunciasBtn" class="module-btn"><span class="module-number">06 / DENUNCIAS <span aria-hidden="true">▤</span></span><strong>Denuncias</strong><span>Prepará los datos para copiar en la denuncia.</span><span class="module-open">Abrir módulo <span aria-hidden="true">→</span></span></button>
         </div>
+      </div>
+
+      <div id="denunciasStep" class="stack hidden">
+        <button class="back-link" data-home>← Inicio</button>
+        <section class="card stack">
+          <h2>Denuncias</h2>
+          <p class="muted">Buscá los pedidos y copiá cada dato en la página oficial. Revisá el relato y los datos antes de presentar la denuncia.</p>
+          <a class="link-btn full" href="https://seguridad.gba.gob.ar/#/robo-otros" target="_blank" rel="noopener noreferrer">Ir a la página de denuncias</a>
+          <label for="denunciasInput">Guías, remitos o guías agente</label>
+          <textarea id="denunciasInput" rows="5" placeholder="Pegá uno o varios pedidos"></textarea>
+          <button id="buscarDenunciaBtn" class="primary full">Buscar datos</button>
+          <p id="denunciasStatus" class="muted" role="status" aria-live="polite"></p>
+        </section>
+        <div id="denunciasResults" class="stack hidden"></div>
       </div>
 
       <div id="visitPhotosStep" class="stack hidden">
@@ -92,6 +108,8 @@
           <textarea id="bulkInput" rows="7" placeholder="Pegá una o varias, una debajo de otra"></textarea>
           <label for="stateSelect">Estado nuevo</label>
           <select id="stateSelect"></select>
+          <div id="extraStateGroups" class="stack"></div>
+          <button id="addStateGroup" class="secondary full" type="button">Agregar otro estado</button>
           <label for="stateDate">Fecha de planilla y cambio</label>
           <input id="stateDate" type="date" required>
           <button id="startBtn" class="primary full">Iniciar cambio de estado</button>

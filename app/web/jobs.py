@@ -220,11 +220,18 @@ class JobManager:
         if thread and thread.is_alive():
             thread.join(timeout=3)
 
-    def create_job(self, identifiers: list[str], state_id: int, *, retry_of: str | None = None, selected_date=None, request_id=None) -> dict[str, Any]:
+    def create_job(self, identifiers: list[str], state_id: int, *, retry_of: str | None = None, selected_date=None, request_id=None, groups=None) -> dict[str, Any]:
         state_id = int(state_id)
         if state_id not in STATE_BY_ID:
             raise ValueError(f"Estado no permitido: {state_id}")
         cleaned = [str(x).strip() for x in identifiers if str(x).strip()]
+        if groups is not None:
+            from app.cambio_estado_v2.service import preparar_grupos
+            pairs = preparar_grupos(groups)
+            if [value for value, _ in pairs] != cleaned or pairs[0][1] != state_id:
+                raise ValueError('Los grupos no coinciden con los pedidos del lote.')
+            groups = [{'state_id': int(group['state_id']), 'identifiers': [str(x).strip() for x in group.get('identifiers', []) if str(x).strip()]}
+                      for group in groups if group.get('identifiers')]
         if not cleaned:
             raise ValueError("No hay identificadores para procesar.")
         job_id = uuid.UUID(str(request_id)).hex if request_id is not None else uuid.uuid4().hex
@@ -244,13 +251,16 @@ class JobManager:
             "results": [],
             "error": "",
         }
+        if groups is not None:
+            job['groups'] = groups
+            job['state_label'] = 'Varios estados' if len({group['state_id'] for group in groups}) > 1 else STATE_BY_ID[state_id]
         with self._lock:
             if request_id is not None:
                 # Read the durable store directly: an unavailable database must
                 # not be mistaken for a new request after a lost acknowledgement.
                 existing = self._store.get(job_id)
                 if existing:
-                    if any(existing.get(key) != job[key] for key in ("identifiers", "state_id", "selected_date")):
+                    if any(existing.get(key) != job.get(key) for key in ("identifiers", "state_id", "selected_date", "groups")):
                         raise ValueError("Esta solicitud ya corresponde a otro lote. Iniciá un lote nuevo.")
                     return deepcopy(existing)
             self._save(job)
@@ -280,6 +290,16 @@ class JobManager:
             ids = [str(x) for x in job.get("identifiers") or []]
         if not ids:
             raise ValueError("Este trabajo no tiene errores para reintentar.")
+        groups = job.get('groups')
+        if groups:
+            wanted = set(ids)
+            retry_groups = [{'state_id': group['state_id'], 'identifiers': [value for value in group['identifiers'] if value in wanted]} for group in groups]
+            retry_groups = [group for group in retry_groups if group['identifiers']]
+            retry_ids = [value for group in retry_groups for value in group['identifiers']]
+            if not retry_ids:
+                raise ValueError('No se pudieron identificar los pedidos para reintentar.')
+            return self.create_job(retry_ids, int(retry_groups[0]['state_id']), retry_of=job_id,
+                                   selected_date=job.get('selected_date'), groups=retry_groups)
         return self.create_job(ids, int(job["state_id"]), retry_of=job_id, selected_date=job.get("selected_date"))
 
     def update_progress(self, job_id: str, message: str, current: int | None = None, total: int | None = None) -> None:
@@ -316,21 +336,24 @@ class JobManager:
 
         try:
             cfg = load_config()
-            from app.cambio_estado_v2.service import change_state_v2
+            from app.cambio_estado_v2.service import change_state_v2, change_states_v2
 
             with self.operation_lock:
                 run_id = datetime.now().strftime("web_cambio_estado_v2_%Y%m%d_%H%M%S")
                 handler = JobProgressHandler(lambda msg, cur, total: self.update_progress(job_id, msg, cur, total))
                 logger = setup_logging(resolve_path(cfg, "logs"), run_id, False, extra_handlers=[handler])
-                rows = asyncio.run(
-                    change_state_v2(
+                if job.get('groups'):
+                    task = change_states_v2(cfg, job['groups'], logger.getChild("WEB_CAMBIO_ESTADO_V2"),
+                                            selected_date=job.get('selected_date'))
+                else:
+                    task = change_state_v2(
                         cfg,
                         list(job["identifiers"]),
                         int(job["state_id"]),
                         logger.getChild("WEB_CAMBIO_ESTADO_V2"),
                         selected_date=job.get("selected_date"),
                     )
-                )
+                rows = asyncio.run(task)
             job = self.get_job(job_id) or job
             job["status"] = "completed"
             job["results"] = list(rows or [])

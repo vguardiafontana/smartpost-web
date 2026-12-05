@@ -27,6 +27,23 @@ def test_argentine_phone_and_grouping_do_not_use_buyer_number():
     assert 'DATOS DEL COMPRADOR' not in drafts[0]['texto']
 
 
+@pytest.mark.parametrize('raw, expected', [
+    ('1121786957', '+5491121786957'),
+    ('011 2178-6957', '+5491121786957'),
+    ('1234567890', '+5491234567890'),
+    ('+54 9 123 456-7890', '+5491234567890'),
+])
+def test_national_mobile_formats_allow_unclassified_prefixes(raw, expected):
+    assert normalize_phone(raw) == expected
+    assert normalize_phone(expected) == expected
+
+
+def test_phone_rejects_incomplete_foreign_and_extension():
+    for raw in ('123', '+1 202 555 0123', '1121786957 ext 42'):
+        with pytest.raises(ValueError):
+            normalize_phone(raw)
+
+
 def test_chofer_con_dos_numeros_debe_elegir(monkeypatch):
     from PySide6.QtWidgets import QApplication
     from app.gui.mensajes_choferes_page import DriverMessagesPage

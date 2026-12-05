@@ -78,7 +78,7 @@ class BaileysEngine:
         global _bridge
         folder = resolve_path(self.cfg, "whatsapp_baileys_profile")
         with _guard:
-            if _bridge is not None and (_bridge.process.poll() is not None or
+            if _bridge is not None and (_bridge.process.poll() is not None or _bridge._reader_closed or
                                        _bridge.session_dir != folder.resolve() or _bridge.fake != self.fake):
                 old, _bridge = _bridge, None
                 old.close()
@@ -99,22 +99,35 @@ class BaileysEngine:
         return client
 
     async def _call(self, name, params=None, timeout=30):
-        try:
-            return await (await self._client()).call(name, params, timeout)
-        except BridgeError as exc:
-            raise WhatsAppError(exc.code, retryable=exc.retryable) from None
+        # Sólo repetir consultas sin efectos: un envío puede haber salido aunque
+        # el proceso se cierre antes de devolver su respuesta.
+        safe_to_retry = name in {"session.status", "groups.list", "destination.resolve"}
+        for attempt in range(2):
+            try:
+                return await (await self._client()).call(name, params, timeout)
+            except BridgeError as exc:
+                if attempt == 0 and safe_to_retry and exc.code == "BRIDGE_CLOSED":
+                    cerrar_puente()
+                    continue
+                raise WhatsAppError(exc.code, retryable=exc.retryable) from None
 
     async def estado(self):
         return EstadoSesion(**await self._call("session.status"))
 
     async def _ready(self):
-        for _ in range(60):
+        restarted = False
+        deadline = asyncio.get_running_loop().time() + 90
+        while asyncio.get_running_loop().time() < deadline:
             state = await self.estado()
             if state.estado == "vinculado":
                 return state
+            if state.codigo == "RECONNECT_FAILED" and not restarted:
+                restarted = True
+                await self._call("session.reconnect")
+                continue
             if state.estado not in {"conectando", "reconectando"}:
                 raise WhatsAppError(state.codigo or "UNLINKED")
-            await asyncio.sleep(0.25)
+            await asyncio.sleep(0.5)
         raise WhatsAppError("RECONNECTING", retryable=True)
 
     async def vincular(self, *, on_qr=None, on_estado=None, cancel=None, timeout_s=300):

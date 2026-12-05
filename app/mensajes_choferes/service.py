@@ -40,7 +40,19 @@ def normalize_phone(raw):
         number = phonenumbers.parse(str(raw).strip(), 'AR')
     except NumberParseException as exc:
         raise ValueError('El número no tiene un formato válido. Incluí el código de área.') from exc
-    if number.country_code != 54 or not phonenumbers.is_valid_number(number):
+    if number.country_code != 54 or number.extension:
+        raise ValueError('Revisá el número argentino y el código de área.')
+    # Los padrones suelen guardar celulares como código de área + número,
+    # sin el 9 internacional. La asignación de prefijos puede cambiar: para
+    # WhatsApp alcanza con comprobar que el largo sea posible en Argentina.
+    national = str(number.national_number)
+    if len(national) == 10:
+        candidate = phonenumbers.parse('+549' + national, None)
+        if phonenumbers.is_possible_number(candidate):
+            return phonenumbers.format_number(candidate, PhoneNumberFormat.E164)
+    elif len(national) == 11 and national.startswith('9') and phonenumbers.is_possible_number(number):
+        return phonenumbers.format_number(number, PhoneNumberFormat.E164)
+    if not phonenumbers.is_valid_number(number):
         raise ValueError('Revisá el número argentino y el código de área.')
     if phonenumbers.number_type(number) not in (PhoneNumberType.MOBILE, PhoneNumberType.FIXED_LINE_OR_MOBILE):
         # Los celulares suelen guardarse como área + número, sin el 15 ni el 9.

@@ -11,7 +11,7 @@ async function api(path,options={}){
 function toast(msg){$('toast').textContent=msg;$('toast').classList.remove('hidden');setTimeout(()=>$('toast').classList.add('hidden'),2600)}
 function showLogin(){$('workspaceNav').classList.add('hidden');document.body.classList.remove('authenticated');$('loginView').classList.remove('hidden');$('appView').classList.add('hidden');$('logoutBtn').classList.add('hidden');$('pageTitle').textContent='SmartPost'}
 function showApp(){$('workspaceNav').classList.remove('hidden');document.body.classList.add('authenticated');$('loginView').classList.add('hidden');$('appView').classList.remove('hidden');$('logoutBtn').classList.remove('hidden')}
-function step(name){document.querySelectorAll('[data-step]').forEach(b=>{const active=b.dataset.step===name||(name==='jobStep'&&b.dataset.step==='composeStep');b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});['homeStep','composeStep','jobStep','searchStep','reportsStep','visitPhotosStep','driverMessagesStep'].forEach(id=>$(id).classList.toggle('hidden',id!==name));$('pageTitle').textContent=name==='composeStep'||name==='jobStep'?'Cambio de estado v2':name==='searchStep'?'Búsqueda de guías':name==='reportsStep'?'Reportes y Visitas':name==='visitPhotosStep'?'Visitas sin foto':name==='driverMessagesStep'?'Mensajes a choferes':'SmartPost'}
+function step(name){document.querySelectorAll('[data-step]').forEach(b=>{const active=b.dataset.step===name||(name==='jobStep'&&b.dataset.step==='composeStep');b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});['homeStep','composeStep','jobStep','searchStep','reportsStep','visitPhotosStep','driverMessagesStep','denunciasStep'].forEach(id=>$(id).classList.toggle('hidden',id!==name));$('pageTitle').textContent=name==='composeStep'||name==='jobStep'?'Cambio de estado v2':name==='searchStep'?'Búsqueda de guías':name==='reportsStep'?'Reportes y Visitas':name==='visitPhotosStep'?'Visitas sin foto':name==='driverMessagesStep'?'Mensajes a choferes':name==='denunciasStep'?'Denuncias':'SmartPost'}
 function esc(v){return String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]))}
 function safeUrl(v){const s=String(v||'');return /^https:\/\//i.test(s)?s:''}
 
@@ -27,6 +27,7 @@ document.querySelectorAll('[data-step]').forEach(button=>button.addEventListener
 $('openV2Btn').addEventListener('click',()=>step('composeStep'));
 $('openSearchBtn').addEventListener('click',()=>step('searchStep'));
 $('openDriverMessagesBtn').addEventListener('click',()=>step('driverMessagesStep'));
+$('openDenunciasBtn').addEventListener('click',()=>step('denunciasStep'));
 $('openReportsBtn').addEventListener('click',()=>{step('reportsStep');if(currentReportJobId)pollReportJob(currentReportJobId)});
 document.querySelectorAll('[data-home]').forEach(b=>b.addEventListener('click',()=>{clearTimeout(pollTimer);clearTimeout(reportPollTimer);step('homeStep')}));
 
@@ -53,11 +54,23 @@ async function submitBatch(batch){
   }finally{sendingBatch=false;$('startBtn').disabled=false}
 }
 $('retrySendBtn').addEventListener('click',()=>{const batch=pendingBatch();if(batch)submitBatch(batch)});
+$('addStateGroup').addEventListener('click',()=>{
+  if(document.querySelectorAll('.extra-state-group').length>=24)return toast('Podés agregar hasta 25 estados.');
+  const group=document.createElement('div');group.className='extra-state-group stack';
+  const label=document.createElement('label');label.textContent='Pedidos para otro estado';
+  const input=document.createElement('textarea');input.rows=4;input.placeholder='Pegá las guías o remitos para este estado';input.className='extra-state-input';
+  const select=document.createElement('select');select.className='extra-state-select';select.innerHTML=$('stateSelect').innerHTML;select.setAttribute('aria-label','Estado de estos pedidos');
+  const remove=document.createElement('button');remove.type='button';remove.className='secondary';remove.textContent='Quitar este estado';remove.addEventListener('click',()=>group.remove());
+  group.append(label,input,select,remove);$('extraStateGroups').append(group);
+});
 $('startBtn').addEventListener('click',async()=>{
   if(sendingBatch)return;
-  const text=$('bulkInput').value.trim();if(!text)return toast('Pegá al menos una guía o remito.');
+  const groups=[{text:$('bulkInput').value.trim(),state_id:Number($('stateSelect').value)},
+    ...[...document.querySelectorAll('.extra-state-group')].map(group=>({text:group.querySelector('.extra-state-input').value.trim(),state_id:Number(group.querySelector('.extra-state-select').value)}))].filter(group=>group.text);
+  if(!groups.length)return toast('Pegá al menos una guía o remito.');
   const date=$('stateDate').value;if(!date)return toast('Elegí la fecha de la planilla y del cambio.');
-  const batch={text,state_id:Number($('stateSelect').value),date,request_id:Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')};
+  const batch={text:groups[0].text,state_id:groups[0].state_id,date,request_id:Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')};
+  if(groups.length>1)batch.groups=groups;
   localStorage.setItem('smartpost_pending_batch',JSON.stringify(batch));await submitBatch(batch);
 });
 
@@ -75,7 +88,7 @@ function renderJob(job){
   if(['completed','failed','interrupted'].includes(job.status)){
     $('summaryCard').classList.remove('hidden');const s=job.summary||{};
     $('summaryGrid').innerHTML=[['Realizadas',s.success||0],['Estado ya asignado',s.already_assigned||0],['Errores',(s.errors||0)+(s.unresolved||0)],['Advertencias',s.warnings||0]].map(([l,n])=>`<div class="summary-item"><span class="summary-num">${n}</span><span class="summary-label">${l}</span></div>`).join('');
-    $('resultRows').innerHTML=(job.results||[]).map(r=>{const [txt,cls]=statusBadge(r);const reason=r.change_message||r.message||'';return `<div class="row"><div class="row-top"><strong>${esc(r.input_value||r.retiro_id||'')}</strong><span class="badge ${cls}">${txt}</span></div>${reason?`<div class="row-detail">${esc(reason)}</div>`:''}</div>`}).join('');
+    $('resultRows').innerHTML=(job.results||[]).map(r=>{const [txt,cls]=statusBadge(r);const reason=r.change_message||r.message||'';return `<div class="row"><div class="row-top"><strong>${esc(r.input_value||r.retiro_id||'')}</strong><span class="badge ${cls}">${txt}</span></div>${r.target_state?`<div class="row-detail">Estado: ${esc(r.target_state)}</div>`:''}${reason?`<div class="row-detail">${esc(reason)}</div>`:''}</div>`}).join('');
     const hasErrors=job.status!=='completed'||((s.errors||0)+(s.unresolved||0)>0);$('retryBtn').classList.toggle('hidden',!hasErrors);
   }
 }
@@ -184,6 +197,26 @@ function reportArtifactRow(job,a){
   return `<div class="row"><div class="row-top"><strong>${esc(isVisits?'VISITAS':a.seller)}</strong><span class="badge ok">Listo</span></div><div class="row-detail">${esc(a.filename)}</div><div class="row-actions"><a class="link-btn" href="/api/report-jobs/${job.id}/artifacts/${a.id}">Descargar</a></div>${a.message?`<label class="copy-label">Mensaje</label><textarea class="message-box" readonly>${esc(a.message)}</textarea><button class="copy-btn secondary full" data-copy="${encodeURIComponent(a.message)}">Copiar mensaje</button>`:''}</div>`
 }
 async function copyText(text){try{await navigator.clipboard.writeText(text);toast('Mensaje copiado')}catch{const ta=document.createElement('textarea');ta.value=text;document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove();toast('Mensaje copiado')}}
+function denunciaField(label,value,long=false){
+  return `<div class="row denuncia-field"><label>${esc(label)}</label><textarea rows="${long?6:1}" placeholder="Completá este dato si corresponde">${esc(value||'')}</textarea><button type="button" class="secondary full denuncia-copy" ${String(value||'').trim()?'':'disabled'}>Copiar</button></div>`;
+}
+function renderDenuncia(data){
+  const driver=data.driver||{}, incident=data.incident||{}, rows=data.shipments||[], messages=data.messages||[];
+  const driverFields=[['Apellido',driver.surname],['Nombre',driver.name],['DNI',driver.dni],['Fecha de nacimiento',driver.birth_date],['Género',driver.gender],['Prefijo de teléfono',driver.phone_prefix],['Número de teléfono',driver.phone_number],['Email',driver.email]];
+  const incidentFields=[['Fecha del hecho',incident.date],['Hora del hecho',incident.time],['Partido',incident.partido],['Localidad o barrio',incident.locality],['Calle',incident.street],['Número',incident.number],['Esquina más cercana',incident.corner],['Detalle de ubicación',incident.location_detail],['Violencia o daños',incident.violence]];
+  const guides=rows.map(r=>`<details class="row"><summary>${esc(r.query||'Pedido')} ${r.seller?'· '+esc(r.seller):''}</summary>${[['Guía',r.guia],['Seller',r.seller],['Remito',r.remito],['Guía agente',r.sale_number],['Distribuidor',r.distributor],['Dirección',r.address],['Localidad',r.locality],['Provincia',r.province],['Código postal',r.postal_code]].map(([label,value])=>denunciaField(label,value)).join('')}</details>`).join('');
+  $('denunciasResults').innerHTML=`<section class="card"><h2>Pedidos encontrados</h2>${guides}${(data.unresolved||[]).length?`<p class="error">Revisá los pedidos que faltan: ${esc(data.unresolved.join(', '))}</p>`:''}</section><section class="card"><h2>Datos del chofer</h2><p class="muted small">Revisá que el chofer corresponda a todos los pedidos. Completá los datos que falten.</p>${driverFields.map(([label,value])=>denunciaField(label,value)).join('')}</section><section class="card"><h2>Datos del hecho</h2><p class="muted small">La fecha y la dirección son sugerencias: revisalas antes de copiar.</p>${incidentFields.map(([label,value])=>denunciaField(label,value)).join('')}</section><section class="card"><h2>Relato</h2><p class="muted small">Revisá y editá el texto para que refleje lo ocurrido antes de presentarlo.</p>${denunciaField('Relato de los hechos',data.narrative,true)}</section><section class="card"><h2>Mensajes para sellers</h2>${messages.length?messages.map(m=>denunciaField(m.seller,m.message,true)).join(''):'<p class="muted">No hay mensajes para los pedidos encontrados.</p>'}</section>`;
+  $('denunciasResults').classList.remove('hidden');
+}
+$('denunciasResults').addEventListener('input',e=>{const field=e.target.closest('.denuncia-field');if(field)field.querySelector('.denuncia-copy').disabled=!e.target.value.trim()});
+$('denunciasResults').addEventListener('click',e=>{const button=e.target.closest('.denuncia-copy');if(button)copyText(button.closest('.denuncia-field').querySelector('textarea').value)});
+$('buscarDenunciaBtn').addEventListener('click',async()=>{
+  const text=$('denunciasInput').value.trim();if(!text)return toast('Pegá al menos un pedido.');
+  $('buscarDenunciaBtn').disabled=true;$('denunciasStatus').textContent='Buscando datos en Epresis…';$('denunciasResults').classList.add('hidden');
+  try{const data=await api('/api/denuncias/buscar',{method:'POST',body:JSON.stringify({text})});renderDenuncia(data);$('denunciasStatus').textContent='Revisá los datos y copiá lo que necesites.'}
+  catch(err){$('denunciasStatus').textContent=err.message}
+  finally{$('buscarDenunciaBtn').disabled=false}
+});
 function bindCopyButtons(){document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>copyText(decodeURIComponent(b.dataset.copy||'')))}
 function renderReportJob(job){
   const p=job.progress||{},total=Number(p.total||4),cur=Number(p.current||0),pct=total?Math.min(100,Math.round(cur/total*100)):0;

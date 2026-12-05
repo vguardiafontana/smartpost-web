@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import math
 import re
 from pathlib import Path
 from urllib.parse import urlencode
@@ -111,6 +113,77 @@ async def _poner(page, name, value, *, required=False):
         await locator.dispatch_event('blur')
 
 
+async def calcular_importe(page, timeout, token=''):
+    """Pide el cálculo real de Epresis y aplica sus resultados antes de guardar."""
+    try:
+        response = await page.evaluate("""async ({timeout, token}) => {
+          const item = document.querySelector('[name="bulto[]"]');
+          const form = item?.form || item?.closest('form');
+          if (!form) return {error: 'No encontré el formulario de ítems.'};
+          const params = new URLSearchParams(new FormData(form));
+          if (!params.has('_token') && token) params.append('_token', token);
+          const result = await fetch('/guias/calcularImporteOnLine', {
+            method: 'POST', credentials: 'same-origin',
+            headers: {'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest',
+                      'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'},
+            body: params.toString(), signal: AbortSignal.timeout(timeout)
+          });
+          return {status: result.status, text: await result.text()};
+        }""", {'timeout': timeout, 'token': token})
+    except Exception as exc:
+        raise ErrorEtiqueta('No pude consultar el cálculo de Epresis. No se guardó la guía.') from exc
+    if response.get('error'):
+        raise ErrorEtiqueta(response['error'] + ' No se guardó la guía.')
+    if response.get('status') != 200:
+        raise ErrorEtiqueta(f"Epresis rechazó el cálculo (HTTP {response.get('status')}). No se guardó la guía.")
+    try:
+        data = json.loads(response.get('text', ''))
+        if isinstance(data, dict) and str(data.get('status')) != '1':
+            detail = data.get('text') or data.get('message') or 'Epresis no confirmó el cálculo.'
+            if isinstance(detail, dict):
+                detail = detail.get('message') or detail.get('error') or detail.get('status') or 'Epresis no confirmó el cálculo.'
+            raise ErrorEtiqueta(f'No pude calcular el importe: {str(detail)[:300]} No se guardó la guía.')
+        result = data['message']
+        items = result['productos_finales']
+        if str(data.get('status')) != '1' or result.get('status') != 'ok' or len(items) != 1:
+            raise ValueError('El cálculo no fue confirmado para un ítem.')
+        item = items[0]
+        if float(item['bultos']) != 1 or float(item['peso']) != 1:
+            raise ValueError('El cálculo no corresponde a un bulto de 1 kg.')
+        values = {
+            'total_bultos': result['retiro_bultos'], 'total_peso': result['retiro_peso'],
+            'precio[]': item['valor_item'], 'peso_final[]': item['peso_mayor'],
+            'flete': result['retiro_precio'], 'seguro': result['importe_seguro'],
+            'totalFlete': result['importe_total_flete'],
+        }
+        optional = {'volumetrico[]': item.get('volumetrico'),
+                    'bulto_por_peso_final': result.get('retiro_bulto_por_peso_final'),
+                    'total_peso_excedente': result.get('retiro_peso_exceso'),
+                    'retiro_importe_exceso': result.get('retiro_importe_exceso')}
+        for value in values.values():
+            if not math.isfinite(float(value)) or float(value) < 0:
+                raise ValueError('Epresis devolvió un valor inválido.')
+        for value in optional.values():
+            if value is not None and (not math.isfinite(float(value)) or float(value) < 0):
+                raise ValueError('Epresis devolvió un valor inválido.')
+        if float(values['total_bultos']) != 1 or float(values['total_peso']) != 1:
+            raise ValueError('Los totales no corresponden a un bulto de 1 kg.')
+    except (ValueError, TypeError, KeyError, IndexError, json.JSONDecodeError) as exc:
+        raise ErrorEtiqueta('Epresis no confirmó el cálculo del bulto y su importe. No se guardó la guía.') from exc
+    missing = await page.evaluate("""({values, optional}) => {
+      const missing = [];
+      for (const [name, value] of Object.entries({...values, ...optional})) {
+        if (value === null || value === undefined) continue;
+        const fields = [...document.getElementsByName(name)];
+        if (!fields.length && Object.hasOwn(values, name)) missing.push(name);
+        for (const field of fields) field.value = String(value);
+      }
+      return missing;
+    }""", {'values': values, 'optional': optional})
+    if missing:
+        raise ErrorEtiqueta('Epresis no mostró los campos del cálculo: ' + ', '.join(missing) + '. No se guardó la guía.')
+
+
 async def capturar_png(page, base, guia, carpeta):
     target = Path(carpeta) / f'etiqueta_{guia}.png'
     if target.exists():
@@ -192,13 +265,8 @@ async def _crear_una(page, context, api, settings, pedido, remito, carpeta, on_s
     await _poner(page, 'servicio_id', service_id, required=True)
     for name, value in (('bulto[]', '1'), ('peso[]', '1'), ('bultos_reales', '1')):
         await _poner(page, name, value, required=True)
-    try:
-        await page.wait_for_function("""() => {
-          const value = name => document.querySelector(`[name="${name}"]`)?.value || '';
-          return Number(value('total_bultos')) > 0 && Number(value('total_peso')) > 0 && value('totalFlete') !== '';
-        }""", timeout=timeout)
-    except Exception as exc:
-        raise ErrorEtiqueta('Epresis no terminó de calcular los ítems y el importe. No se guardó la guía.') from exc
+    on_status(f'{remito}: calculando el importe en Epresis…')
+    await calcular_importe(page, timeout, token)
     # El clic puede crear una guía aunque falle la conexión. Nunca se repite automáticamente.
     try:
         async with page.expect_response(lambda r: '/guias/store_multiitems' in r.url, timeout=timeout) as pending:

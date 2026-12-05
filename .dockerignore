@@ -1,9 +1,13 @@
 .build-venv
+.git
+.env
+.env.*
 build
 dist
 dist-installer
 __pycache__
 .pytest_cache
 *.pyc
-runtime/work
-runtime/logs
+runtime
+whatsapp_bridge/node_modules
+.test-mobile-visitas.png

@@ -54,6 +54,7 @@ class ConfirmBody(BaseModel):
 
 class StartJobBody(PreviewBody):
     request_id: uuid.UUID
+    groups: list[PreviewBody] | None = Field(default=None, max_length=25)
 
 
 class SearchGuidesBody(BaseModel):
@@ -122,12 +123,16 @@ def create_app(
     search_runner: Callable[[list[str]], list[dict[str, Any]]] | None = None,
     report_manager: ReportJobManager | None = None,
     visit_photo_manager: VisitPhotoJobs | None = None,
+    denuncia_runner: Callable[[list[str]], dict[str, Any]] | None = None,
 ) -> FastAPI:
     security = security or WebSecuritySettings.from_env()
     operation_lock = manager.operation_lock if manager else threading.Lock()
     manager = manager or JobManager(operation_lock=operation_lock)
     preview_runner = preview_runner or (lambda ids, sid: _preview_sync(operation_lock, ids, sid))
     search_runner = search_runner or (lambda ids: _search_guides_sync(operation_lock, ids))
+    if denuncia_runner is None:
+        from app.web.denuncias import buscar_denuncia
+        denuncia_runner = lambda ids: buscar_denuncia(load_config(), ids, operation_lock)
     report_manager = report_manager or ReportJobManager(operation_lock=operation_lock)
     visit_photo_manager = visit_photo_manager or VisitPhotoJobs(operation_lock)
 
@@ -281,6 +286,23 @@ def create_app(
             raise HTTPException(status_code=404, detail="La consulta venció o el servidor se reinició. Volvé a consultar.")
         return job
 
+    @app.post("/api/denuncias/buscar")
+    async def buscar_datos_denuncia(body: SearchGuidesBody, response: Response,
+                                   smartpost_session: str | None = Cookie(default=None, alias=COOKIE_NAME)) -> dict[str, Any]:
+        require_auth(smartpost_session)
+        from app.denuncias.input_parser import parse_identifiers
+        identifiers = parse_identifiers(body.text)
+        if not identifiers:
+            raise HTTPException(status_code=400, detail="Pegá al menos una guía, remito o guía agente.")
+        if len(identifiers) > 100:
+            raise HTTPException(status_code=400, detail="Podés buscar hasta 100 pedidos por vez.")
+        try:
+            result = await asyncio.to_thread(denuncia_runner, identifiers)
+        except Exception:
+            raise HTTPException(status_code=503, detail="No pude buscar los datos. Revisá la conexión y la sesión de Epresis e intentá de nuevo.") from None
+        response.headers['Cache-Control'] = 'no-store'
+        return result
+
     @app.post("/api/search-guides")
     async def search_guides(body: SearchGuidesBody, smartpost_session: str | None = Cookie(default=None, alias=COOKIE_NAME)) -> dict[str, Any]:
         require_auth(smartpost_session)
@@ -365,7 +387,16 @@ def create_app(
             selected_date = operation_date(body.date).isoformat()
         except (ValueError, TypeError):
             raise HTTPException(status_code=400, detail="Fecha inválida. Usá AAAA-MM-DD.")
-        identifiers = extract_identifiers(body.text)
+        groups = None
+        if body.groups is not None:
+            from app.cambio_estado_v2.service import preparar_grupos
+            groups = [{'state_id': group.state_id, 'identifiers': extract_identifiers(group.text)} for group in body.groups]
+            try:
+                identifiers = [value for value, _ in preparar_grupos(groups)]
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
+        else:
+            identifiers = extract_identifiers(body.text)
         if not identifiers:
             raise HTTPException(status_code=400, detail="Pegá al menos una guía, remito o guía agente.")
         if len(identifiers) > 250:
@@ -373,10 +404,10 @@ def create_app(
         # Persist and enqueue immediately. All Epresis reads and writes happen
         # in the existing server worker, independently of the phone's connection.
         try:
-            return await asyncio.to_thread(
-                manager.create_job, identifiers, body.state_id,
-                selected_date=selected_date, request_id=body.request_id.hex,
-            )
+            kwargs = {'selected_date': selected_date, 'request_id': body.request_id.hex}
+            if groups is not None:
+                kwargs['groups'] = groups
+            return await asyncio.to_thread(manager.create_job, identifiers, body.state_id, **kwargs)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
 

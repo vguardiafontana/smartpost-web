@@ -3,19 +3,25 @@ import { ProtocolError } from './protocol.mjs';
 
 export const title = value => value.normalize('NFC').trim();
 
-export async function listGroups(socket) {
-  const groups = await socket.groupFetchAllParticipating();
+export async function listGroups(socket, fetchGroups = () => socket.groupFetchAllParticipating()) {
+  const groups = await fetchGroups();
   return Object.values(groups)
-    .filter(group => typeof group.id === 'string' && group.id.endsWith('@g.us'))
+    .filter(group => typeof group.id === 'string' && group.id.endsWith('@g.us') && typeof group.subject === 'string')
     .map(group => ({ id_opaco: group.id, titulo: group.subject }));
 }
 
-export async function resolveDestination(socket, destination) {
+export async function resolveDestination(socket, destination, fetchGroups) {
   const { tipo, valor } = destination;
   if (tipo === 'grupo') {
-    const groups = await listGroups(socket);
-    const selected = groups.filter(group => valor.endsWith('@g.us') ?
+    let groups = await listGroups(socket, fetchGroups);
+    let selected = groups.filter(group => valor.endsWith('@g.us') ?
       group.id_opaco === valor : title(group.titulo) === title(valor));
+    // Ante un nombre nuevo, consultar otra vez antes de informar que no existe.
+    if (!selected.length && fetchGroups) {
+      groups = await listGroups(socket, () => fetchGroups(true));
+      selected = groups.filter(group => valor.endsWith('@g.us') ?
+        group.id_opaco === valor : title(group.titulo) === title(valor));
+    }
     if (selected.length > 1) throw new ProtocolError('GROUP_AMBIGUOUS');
     if (!selected.length) throw new ProtocolError('GROUP_NOT_FOUND');
     return { jid: selected[0].id_opaco, label: selected[0].titulo };

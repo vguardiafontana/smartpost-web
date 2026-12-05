@@ -34,6 +34,17 @@ def test_downloads_button_opens_the_complete_folder_in_explorer(gui, tmp_path, m
     page.close()
 
 
+def test_manual_complaint_button_opens_configured_page(gui, monkeypatch):
+    from app.gui import denuncias_page as module
+    monkeypatch.setattr(module, 'load_config', lambda: {'denuncias': {'gba_url': 'https://seguridad.gba.gob.ar/#/robo-otros'}})
+    opened = []
+    monkeypatch.setattr(module.QDesktopServices, 'openUrl', lambda url: opened.append(url.toString()) or True)
+    page = module.DenunciasPage()
+    page.open_site_btn.click()
+    assert opened == ['https://seguridad.gba.gob.ar/#/robo-otros']
+    page.close()
+
+
 def test_messages_use_completed_complaint_even_after_preparing_another(gui, monkeypatch):
     from app.gui import denuncias_page as module
     monkeypatch.setattr(module.QMessageBox, 'information', lambda *_: None)

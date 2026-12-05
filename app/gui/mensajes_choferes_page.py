@@ -15,6 +15,7 @@ from app.core.state import StateDB
 from app.gui.workers import BusquedaGuiasWorker
 from app.gui.busqueda_guias_page import BusquedaGuiasPage, CopyableTableWidget
 from app.gui.message_templates_dialog import MessageTemplatesDialog
+from app.gui.splitters import panel_splitter
 from app.mensajes_choferes.service import initial_templates, prepare, send_batch
 
 
@@ -64,7 +65,10 @@ class DriverMessagesPage(QWidget):
         self.status = QLabel('Ingresá un pedido para comenzar.')
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        layout.addWidget(QLabel('Datos del pedido'))
+        panels = panel_splitter(); layout.addWidget(panels, 1)
+        orders_panel = QWidget(); orders_layout = QVBoxLayout(orders_panel)
+        orders_layout.setContentsMargins(0, 0, 0, 0)
+        orders_layout.addWidget(QLabel('Datos del pedido'))
         self.columns = [('entrada', 'Pedido', 120), ('distribuidor_id', 'ID chofer', 110)] + [
             column for column in BusquedaGuiasPage.COLUMNS if column[0] != '__action__'
         ]
@@ -76,10 +80,9 @@ class DriverMessagesPage(QWidget):
         self.orders.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.orders.verticalHeader().setVisible(False)
         self.orders.setMinimumHeight(100)
-        self.orders.setMaximumHeight(200)
         for index, (_, _, width) in enumerate(self.columns):
             self.orders.setColumnWidth(index, width)
-        layout.addWidget(self.orders)
+        orders_layout.addWidget(self.orders, 1)
         phone_row = QHBoxLayout()
         phone_row.addWidget(QLabel('WhatsApp del chofer:'))
         self.phone_choice = QComboBox()
@@ -90,18 +93,22 @@ class DriverMessagesPage(QWidget):
         self.driver_phone.setEnabled(False)
         self.driver_phone.textEdited.connect(self.phone_changed)
         phone_row.addWidget(self.driver_phone, 1)
-        layout.addLayout(phone_row)
+        orders_layout.addLayout(phone_row)
         self.orders.itemSelectionChanged.connect(self.order_selected)
         self.list = QListWidget()
         self.list.setMaximumHeight(105)
         self.list.currentRowChanged.connect(self.select_draft)
         self.list.hide()
-        layout.addWidget(self.list)
-        layout.addWidget(QLabel('Revisá o editá el mensaje'))
+        orders_layout.addWidget(self.list)
+        panels.addWidget(orders_panel)
+        preview_panel = QWidget(); preview_layout = QVBoxLayout(preview_panel)
+        preview_layout.setContentsMargins(0, 0, 0, 0)
+        preview_layout.addWidget(QLabel('Revisá o editá el mensaje'))
         self.preview = QTextEdit()
         self.preview.setPlaceholderText('El mensaje aparecerá después de buscar el pedido.')
         self.preview.textChanged.connect(self.save_preview)
-        layout.addWidget(self.preview, 1)
+        preview_layout.addWidget(self.preview, 1)
+        panels.addWidget(preview_panel); panels.setSizes([260, 220])
         self.send = QPushButton('Enviar mensaje')
         self.send.setProperty('primary', True)
         self.send.setEnabled(False)

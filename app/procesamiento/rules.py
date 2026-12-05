@@ -70,6 +70,7 @@ SERVICE_ALIASES = {
     "ECONOMICO": "ECONOMY",
     "ECO": "ECONOMY",
 }
+KNOWN_SERVICES = frozenset(SERVICE_ALIASES.values())
 KNOWN_FINAL_STATE_KEYWORDS = ("ENTREG", "ESTADO FINAL", "DEVOL", "RECHAZ", "CANCEL", "CERRAD")
 VISIT_STATE_KEYWORDS = ("VISITA", "RUTA", "ARRIB", "MATRIZ", "PENDIENTE")
 
@@ -131,17 +132,21 @@ def resolve_seller_from_rows(
     Ambiguity fails closed instead of guessing.
     """
     evidence: dict[str, list[str]] = {}
+    # En los reportes la misma empresa suele repetirse en miles de filas.
+    # El caché dura sólo esta consulta y conserva la validación de cada valor.
+    mapped_cache: dict[str, str] = {}
     for col in columns:
-        values: list[str] = []
+        values: set[str] = set()
         for row in rows:
-            raw = canonical_seller_name(row.get(col))
-            if not raw:
-                continue
-            mapped = alias_map.get(normalize_key(raw), raw)
-            mapped = canonical_seller_name(mapped)
+            source = row.get(col)
+            key = '' if source is None else str(source)
+            if key not in mapped_cache:
+                raw = canonical_seller_name(source)
+                mapped_cache[key] = canonical_seller_name(alias_map.get(normalize_key(raw), raw)) if raw else ''
+            mapped = mapped_cache[key]
             if mapped:
-                values.append(mapped)
-        unique = sorted(set(values))
+                values.add(mapped)
+        unique = sorted(values)
         evidence[col] = unique[:50]
         if len(unique) == 1:
             return unique[0], evidence
@@ -214,7 +219,7 @@ def normalize_service(remito: Any, original_service: Any) -> tuple[str | None, b
     if alias == "":
         return None, False
 
-    known = alias in set(SERVICE_ALIASES.values())
+    known = alias in KNOWN_SERVICES
     return alias, not known
 
 

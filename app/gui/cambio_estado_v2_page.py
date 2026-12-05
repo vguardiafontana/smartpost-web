@@ -3,7 +3,7 @@ from __future__ import annotations
 from PySide6.QtCore import Signal, QThread, QDate
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTextEdit, QGroupBox,
-    QComboBox, QTableWidget, QTableWidgetItem, QHeaderView, QMessageBox, QDateEdit
+    QComboBox, QTableWidget, QTableWidgetItem, QHeaderView, QMessageBox, QDateEdit, QScrollArea
 )
 
 from app.cambio_estado.states import STATES
@@ -12,6 +12,7 @@ from app.gui.error_dialog import ErrorDialog
 from app.gui.workers import CambioEstadoV2Worker
 from app.core.dates import operation_date
 from app.gui.date_defaults import follow_business_date
+from app.gui.splitters import panel_splitter
 
 
 class CambioEstadoV2Page(QWidget):
@@ -21,6 +22,7 @@ class CambioEstadoV2Page(QWidget):
         super().__init__(parent)
         self.thread = None
         self.worker = None
+        self.extra_groups = []
         self._build_ui()
 
     def _build_ui(self):
@@ -57,51 +59,93 @@ class CambioEstadoV2Page(QWidget):
             "SmartPost buscará automáticamente el chofer y la planilla correspondiente."
         )
         self.bulk_input.setMinimumHeight(120); cv.addWidget(self.bulk_input)
+        self.groups_layout = QVBoxLayout(); cv.addLayout(self.groups_layout)
+        self.add_group_btn = QPushButton('Agregar otro estado')
+        self.add_group_btn.clicked.connect(self._add_group); cv.addWidget(self.add_group_btn)
         buttons = QHBoxLayout()
         self.change_btn = QPushButton("CAMBIAR ESTADO V2")
         self.change_btn.setProperty('primary', True)
         self.change_btn.setMinimumHeight(42); self.change_btn.setStyleSheet("font-weight:800;")
         self.change_btn.clicked.connect(self._change)
-        clear = QPushButton("Limpiar"); clear.clicked.connect(self._clear)
-        buttons.addWidget(self.change_btn); buttons.addWidget(clear); buttons.addStretch(1); cv.addLayout(buttons)
-        root.addWidget(controls_box)
+        self.clear_btn = QPushButton("Limpiar"); self.clear_btn.clicked.connect(self._clear)
+        buttons.addWidget(self.change_btn); buttons.addWidget(self.clear_btn); buttons.addStretch(1); cv.addLayout(buttons)
+        controls_scroll = QScrollArea(); controls_scroll.setWidgetResizable(True)
+        controls_scroll.setWidget(controls_box)
+        panels = panel_splitter(); root.addWidget(panels, 1)
+        panels.addWidget(controls_scroll)
 
         result_box = QGroupBox("Resultado")
         rv = QVBoxLayout(result_box)
         self.summary_label = QLabel("Todavía no se ejecutó ningún cambio.")
         self.summary_label.setWordWrap(True); rv.addWidget(self.summary_label)
-        self.table = QTableWidget(0, 10)
+        self.table = QTableWidget(0, 11)
         self.table.setHorizontalHeaderLabels([
             "Entrada", "Tipo", "Guía", "Remito", "Guía Agente", "Estado anterior",
-            "Distribuidor", "Planilla", "Rendición", "Resultado"
+            "Distribuidor", "Planilla", "Rendición", "Resultado", "Estado solicitado"
         ])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
-        for c in (0,1,2,3,4,5,7,8,9):
+        for c in (0,1,2,3,4,5,7,8,9,10):
             self.table.horizontalHeader().setSectionResizeMode(c, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(6, QHeaderView.Stretch)
-        rv.addWidget(self.table); root.addWidget(result_box, 1)
+        rv.addWidget(self.table); panels.addWidget(result_box)
 
         self.logs = QTextEdit(); self.logs.setReadOnly(True); self.logs.setMaximumHeight(165)
-        self.logs.setStyleSheet("font-family:Consolas,monospace;font-size:10px;"); root.addWidget(self.logs)
+        self.logs.setStyleSheet("font-family:Consolas,monospace;font-size:10px;"); self.logs.setMaximumHeight(16777215); panels.addWidget(self.logs)
+        panels.setSizes([350, 300, 130])
 
     def _clear(self):
         self.bulk_input.clear(); self.logs.clear(); self.table.setRowCount(0)
+        for box, _, _ in self.extra_groups:
+            self.groups_layout.removeWidget(box); box.deleteLater()
+        self.extra_groups.clear()
         self.summary_label.setText("Todavía no se ejecutó ningún cambio.")
+
+    def _add_group(self):
+        box = QGroupBox('Otro estado y sus pedidos')
+        layout = QVBoxLayout(box)
+        row = QHBoxLayout(); combo = QComboBox()
+        for state_id, label in STATES:
+            combo.addItem(label, state_id)
+        row.addWidget(combo, 1)
+        remove = QPushButton('Quitar')
+        remove.clicked.connect(lambda: self._remove_group(box))
+        row.addWidget(remove); layout.addLayout(row)
+        text = QTextEdit(); text.setPlaceholderText('Pegá los pedidos para este estado'); text.setMinimumHeight(85)
+        layout.addWidget(text); self.groups_layout.addWidget(box)
+        self.extra_groups.append((box, combo, text))
+
+    def _remove_group(self, box):
+        self.extra_groups = [item for item in self.extra_groups if item[0] is not box]
+        self.groups_layout.removeWidget(box); box.deleteLater()
 
     def _set_busy(self, busy: bool):
         self.change_btn.setEnabled(not busy)
         self.bulk_input.setEnabled(not busy)
         self.state_combo.setEnabled(not busy)
         self.date_edit.setEnabled(not busy)
+        self.clear_btn.setEnabled(not busy)
+        self.add_group_btn.setEnabled(not busy)
+        for box, _, _ in self.extra_groups: box.setEnabled(not busy)
 
     def _change(self):
-        identifiers = extract_identifiers(self.bulk_input.toPlainText())
-        if not identifiers:
+        if self.thread is not None:
+            return
+        groups = [{'identifiers': extract_identifiers(self.bulk_input.toPlainText()), 'state_id': int(self.state_combo.currentData())}]
+        groups.extend({'identifiers': extract_identifiers(text.toPlainText()), 'state_id': int(combo.currentData())}
+                      for _, combo, text in self.extra_groups)
+        groups = [group for group in groups if group['identifiers']]
+        if not groups:
             QMessageBox.warning(self, "Faltan identificadores", "Pegá al menos un número de guía, remito o Guía Agente.")
             return
-        state_id = int(self.state_combo.currentData())
-        state_text = self.state_combo.currentText()
+        from app.cambio_estado_v2.service import preparar_grupos
+        try:
+            pairs = preparar_grupos(groups)
+        except ValueError as exc:
+            QMessageBox.warning(self, 'Revisá los pedidos', str(exc)); return
+        identifiers = [value for value, _ in pairs]
+        state_id = groups[0]['state_id']
+        state_text = ', '.join(f"{len(g['identifiers'])}: {dict(STATES)[g['state_id']]}" for g in groups)
         selected_date = self.date_edit.date().toString("yyyy-MM-dd")
         confirm = QMessageBox.question(
             self,
@@ -119,7 +163,7 @@ class CambioEstadoV2Page(QWidget):
         self.summary_label.setText(f"Procesando {len(identifiers)} entrada(s) → {state_text}…")
         self.logs.append(f"Iniciando Cambio de estado v2 a {state_text}…")
         self.thread = QThread(self)
-        self.worker = CambioEstadoV2Worker(identifiers, state_id, selected_date)
+        self.worker = CambioEstadoV2Worker(identifiers, state_id, selected_date, groups=groups)
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
         self.worker.log_line.connect(self.logs.append)
@@ -127,10 +171,14 @@ class CambioEstadoV2Page(QWidget):
         self.worker.finished.connect(self.thread.quit)
         self.thread.finished.connect(self.worker.deleteLater)
         self.thread.finished.connect(self.thread.deleteLater)
+        self.thread.finished.connect(self._worker_done)
         self.thread.start()
 
-    def _finished(self, ok: bool, rows, detail: str):
+    def _worker_done(self):
+        self.thread = None; self.worker = None
         self._set_busy(False)
+
+    def _finished(self, ok: bool, rows, detail: str):
         if not ok:
             ErrorDialog(detail, self).exec(); return
         rows = list(rows or [])
@@ -180,6 +228,7 @@ class CambioEstadoV2Page(QWidget):
                 item.get("input_value", ""), item.get("detected_type", ""), item.get("guia", ""),
                 item.get("remito", ""), item.get("guia_agente", ""), state_text, distributor,
                 item.get("planilla_id", ""), item.get("nro_rendicion", ""), status,
+                item.get("target_state", ""),
             ]
             for c, value in enumerate(values):
                 self.table.setItem(r, c, QTableWidgetItem(str(value)))

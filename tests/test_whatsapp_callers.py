@@ -13,6 +13,79 @@ from app.delivery.types import DestinoResuelto, Resultado
 from app.denuncias.whatsapp import send_denuncia_pdf
 
 
+def test_report_retries_connection_failure_before_dispatch(tmp_path, monkeypatch):
+    from app.delivery import report_delivery
+    from app.delivery.baileys_engine import WhatsAppError
+    monkeypatch.setenv('SMARTPOST_DATA_DIR', str(tmp_path))
+    monkeypatch.setattr(documents, 'esperar_turno', AsyncMock())
+    monkeypatch.setattr(report_delivery.asyncio, 'sleep', AsyncMock())
+    class Flaky:
+        name = 'baileys'
+        calls = 0
+        async def resolver_destino(self, destination):
+            self.calls += 1
+            if self.calls == 1:
+                raise WhatsAppError('RECONNECTING', retryable=True)
+            return DestinoResuelto('grupo', '1@g.us', destination.valor, 'cuenta', self.name)
+        async def enviar_archivo(self, destination, path, *, nombre, mime, texto, id_envio, antes_de_enviar):
+            antes_de_enviar()
+            return Resultado('sent', id_envio)
+    engine = Flaky()
+    monkeypatch.setattr(report_delivery, 'operacion', lambda cfg, **kwargs: operacion(cfg, engine=engine, **kwargs))
+    cfg = {'paths': {'logs': str(tmp_path)}, 'whatsapp': {'engine': 'baileys'},
+           'sellers': [{'seller': 'Seller', 'whatsapp_group': 'Grupo'}]}
+    report = tmp_path / 'reporte.xlsx'; report.write_bytes(b'reporte')
+    run = RunContext('prueba', datetime(2026, 1, 1), tmp_path)
+    state = StateDB(tmp_path / 'estado.sqlite')
+    try:
+        result = asyncio.run(send_reports(cfg, {'Seller': report}, state, run, logging.getLogger(__name__)))
+        assert result[0]['status'] == 'sent'
+        assert result[0]['retried'] is True
+        assert engine.calls == 2
+    finally:
+        state.close()
+
+
+def test_baileys_reconnects_saved_session_without_relinking(monkeypatch):
+    from app.delivery.baileys_engine import BaileysEngine
+    from app.delivery.types import EstadoSesion
+    engine = BaileysEngine({})
+    engine.estado = AsyncMock(side_effect=[
+        EstadoSesion('baileys', 'bloqueado', codigo='RECONNECT_FAILED'),
+        EstadoSesion('baileys', 'vinculado', cuenta='cuenta'),
+    ])
+    engine._call = AsyncMock()
+    session = asyncio.run(engine._ready())
+    assert session.estado == 'vinculado'
+    engine._call.assert_awaited_once_with('session.reconnect')
+
+
+def test_closed_bridge_retries_read_only_request(monkeypatch):
+    from app.delivery import baileys_engine as module
+    from app.delivery.baileys_process import BridgeError
+    from types import SimpleNamespace
+    engine = module.BaileysEngine({})
+    broken = SimpleNamespace(call=AsyncMock(side_effect=BridgeError('BRIDGE_CLOSED', 'unknown')))
+    recovered = SimpleNamespace(call=AsyncMock(return_value={'estado': 'vinculado'}))
+    engine._client = AsyncMock(side_effect=[broken, recovered])
+    closed = []
+    monkeypatch.setattr(module, 'cerrar_puente', lambda: closed.append(True))
+    assert asyncio.run(engine._call('session.status')) == {'estado': 'vinculado'}
+    assert closed == [True]
+
+
+def test_closed_bridge_never_retries_send(monkeypatch):
+    from app.delivery import baileys_engine as module
+    from app.delivery.baileys_process import BridgeError
+    from types import SimpleNamespace
+    engine = module.BaileysEngine({})
+    broken = SimpleNamespace(call=AsyncMock(side_effect=BridgeError('BRIDGE_CLOSED', 'unknown')))
+    engine._client = AsyncMock(return_value=broken)
+    result = asyncio.run(engine._send('file.send', {}, 'id'))
+    assert result.estado == 'unconfirmed'
+    assert broken.call.await_count == 1
+
+
 @pytest.mark.parametrize('pilot', ['0', '1'])
 def test_report_and_denuncia_preserve_group_order_caption_and_bytes(tmp_path, monkeypatch, pilot):
     from app.delivery import report_delivery

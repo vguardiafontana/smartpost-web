@@ -14,6 +14,7 @@ from app.cambio_estado.service import extract_identifiers
 from app.core.config import load_config
 from app.core.runtime_paths import data_root
 from app.gui.workers import BusquedaGuiasWorker
+from app.gui.splitters import panel_splitter
 
 
 class CrearWorker(QObject):
@@ -54,17 +55,20 @@ class EtiquetasPage(QWidget):
         layout.addLayout(title)
         hint = QLabel('Ingresá guías, remitos o guías agente. Buscá los pedidos y elegí cuántas etiquetas necesitás para cada uno.')
         hint.setWordWrap(True); layout.addWidget(hint)
-        self.input = QTextEdit(); self.input.setMaximumHeight(85); self.input.setPlaceholderText('Pegá uno o varios números de pedido')
-        layout.addWidget(self.input)
+        panels = panel_splitter(); layout.addWidget(panels, 1)
+        search_panel = QWidget(); search_layout = QVBoxLayout(search_panel)
+        search_layout.setContentsMargins(0, 0, 0, 0)
+        self.input = QTextEdit(); self.input.setPlaceholderText('Pegá uno o varios números de pedido')
+        search_layout.addWidget(self.input)
         actions = QHBoxLayout()
         self.search = QPushButton('Buscar pedidos'); self.search.clicked.connect(self.buscar); actions.addWidget(self.search)
         self.open_folder = QPushButton('Abrir carpeta de etiquetas'); self.open_folder.clicked.connect(self.abrir_carpeta); actions.addWidget(self.open_folder)
-        actions.addStretch(); layout.addLayout(actions)
+        actions.addStretch(); search_layout.addLayout(actions); panels.addWidget(search_panel)
         self.table = QTableWidget(0, len(self.COLUMNS))
         self.table.setHorizontalHeaderLabels([label for _, label in self.COLUMNS])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.table.setHorizontalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
-        layout.addWidget(self.table, 1)
+        panels.addWidget(self.table); panels.setSizes([150, 450])
         self.status = QLabel('Buscá un pedido para comenzar.'); self.status.setWordWrap(True); layout.addWidget(self.status)
         self.create = QPushButton('Crear etiquetas PNG'); self.create.setProperty('primary', True)
         self.create.setEnabled(False); self.create.clicked.connect(self.crear); layout.addWidget(self.create)

@@ -1,5 +1,11 @@
 ## Actualización de SmartPost Desktop
 
+- Cambio de estado v2 admite varios estados con sus pedidos en una misma ejecución. Los procesos no se ejecutan simultáneamente.
+- Denuncias tiene un acceso directo a la página oficial; sus mensajes por seller se preparan al buscar los pedidos.
+- Los paneles de los módulos se pueden ajustar arrastrando sus separadores. Los celulares argentinos admiten el formato local con código de área.
+- Baileys recupera conexiones temporales y reduce las consultas repetidas a grupos; los envíos sin confirmar siguen protegidos contra duplicados.
+- Mejoras en la preparación de etiquetas y el cálculo de importes. Se recomienda probar el flujo completo con Epresis antes de usarlo en producción.
+
 - Reportes, Visitas y Denuncias pueden usar Baileys; la vinculación consulta la versión actual de WhatsApp Web. WhatsApp Web sigue disponible como alternativa y se usa para archivar o desarchivar.
 - Se corrige el envío de reportes y se incluyen como configuración inicial los sellers y grupos habituales, incluido Megaten. Las configuraciones existentes se conservan.
 - Los mensajes por seller de Denuncias se preparan al buscar los pedidos, sin esperar a generar el PDF.

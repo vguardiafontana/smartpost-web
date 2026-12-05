@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from app.cambio_estado.service import extract_identifiers
 from app.gui.error_dialog import ErrorDialog
+from app.gui.splitters import panel_splitter
 from app.gui.workers import BusquedaGuiasWorker
 from app.mensajes_choferes.service import normalize_phone
 
@@ -132,8 +133,10 @@ class BusquedaGuiasPage(QWidget):
 
         self.input = QTextEdit()
         self.input.setPlaceholderText("Ejemplo:\n6190808\n48081585158\n2000015167962061")
-        self.input.setMaximumHeight(120)
-        root.addWidget(self.input)
+        panels = panel_splitter(); root.addWidget(panels, 1)
+        search_panel = QWidget(); search_layout = QVBoxLayout(search_panel)
+        search_layout.setContentsMargins(0, 0, 0, 0)
+        search_layout.addWidget(self.input)
 
         controls = QHBoxLayout()
         self.search_btn = QPushButton("BUSCAR")
@@ -144,7 +147,8 @@ class BusquedaGuiasPage(QWidget):
         controls.addWidget(self.search_btn)
         controls.addWidget(self.summary)
         controls.addStretch(1)
-        root.addLayout(controls)
+        search_layout.addLayout(controls)
+        panels.addWidget(search_panel)
 
         self.table = CopyableTableWidget(0, len(self.COLUMNS))
         self.table.setHorizontalHeaderLabels([label for _, label, _ in self.COLUMNS])
@@ -161,7 +165,7 @@ class BusquedaGuiasPage(QWidget):
         header.setSectionResizeMode(QHeaderView.Interactive)
         for i, (_, _, width) in enumerate(self.COLUMNS):
             self.table.setColumnWidth(i, width)
-        root.addWidget(self.table, 1)
+        panels.addWidget(self.table); panels.setSizes([180, 450])
 
     def _set_busy(self, busy: bool):
         self.search_btn.setEnabled(not busy)

@@ -37,6 +37,8 @@ def test_driver_phone_validation_and_search_use_driver_not_recipient():
         assert client.post('/api/driver-phone', json={'phone': '+54 9 11 2345-6789'}).json()['phone'] == '+5491123456789'
         local = client.post('/api/driver-phone', json={'phone': '1123456789'}).json()
         assert local == {'phone': '+5491123456789', 'assumed_mobile': True}
+        assert client.post('/api/driver-phone', json={'phone': '1121786957'}).json()['phone'] == '+5491121786957'
+        assert client.post('/api/driver-phone', json={'phone': '1234567890'}).json()['phone'] == '+5491234567890'
         assert client.post('/api/driver-phone', json={'phone': '123'}).status_code == 400
 
 

@@ -303,21 +303,26 @@ class CambioEstadoV2Worker(QObject):
     log_line = Signal(str)
     finished = Signal(bool, object, str)
 
-    def __init__(self, identifiers, state_id: int, selected_date=None):
+    def __init__(self, identifiers, state_id: int, selected_date=None, *, groups=None):
         super().__init__()
         self.identifiers = list(identifiers or [])
         self.state_id = int(state_id)
         self.selected_date = selected_date
+        self.groups = groups
 
     @Slot()
     def run(self):
         try:
-            from app.cambio_estado_v2.service import change_state_v2
+            from app.cambio_estado_v2.service import change_state_v2, change_states_v2
             cfg = load_config()
             run_id = datetime.now().strftime("cambio_estado_v2_%Y%m%d_%H%M%S")
             handler = GuiLogHandler(self.log_line.emit)
             logger = setup_logging(resolve_path(cfg, "logs"), run_id, False, extra_handlers=[handler])
-            rows = asyncio.run(change_state_v2(cfg, self.identifiers, self.state_id, logger.getChild("CAMBIO_ESTADO_V2"), selected_date=self.selected_date))
+            if self.groups and len(self.groups) > 1:
+                task = change_states_v2(cfg, self.groups, logger.getChild("CAMBIO_ESTADO_V2"), selected_date=self.selected_date)
+            else:
+                task = change_state_v2(cfg, self.identifiers, self.state_id, logger.getChild("CAMBIO_ESTADO_V2"), selected_date=self.selected_date)
+            rows = asyncio.run(task)
             self.finished.emit(True, rows, "")
         except Exception:
             self.finished.emit(False, [], traceback.format_exc())

@@ -1,9 +1,11 @@
 """Prueba local de formulario y PNG; no conecta con Epresis."""
 import os
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import parse_qs
 from unittest.mock import AsyncMock, patch
 
 from app.etiquetas.service import _crear_una
@@ -19,19 +21,29 @@ class EtiquetasBrowserTest(unittest.IsolatedAsyncioTestCase):
         <input name="altura"><input name="piso"><input name="dpto"><input name="provincia"><input name="localidad">
         <input name="cp"><input name="celular"><input name="email"><input name="empresa"><input name="tipo_doc">
         <input name="documento"><input name="cuit"><input name="other_info"><select name="servicio_id"><option value="10">FLEX</option></select>
-        <input name="bulto[]"><input name="peso[]"><input name="bultos_reales"><input name="total_bultos" value="1">
-        <input name="total_peso" value="1"><input name="totalFlete" value="1">
-        <button type="button" onclick="fetch('/guias/store_multiitems',{method:'POST'} )">GUARDAR</button></form>'''
+        <input name="bulto[]" value="0"><input name="peso[]" value="0"><input name="bultos_reales">
+        <input name="total_bultos"><input name="total_peso"><input name="precio[]"><input name="peso_final[]">
+        <input name="flete"><input name="seguro"><input name="totalFlete">
+        <button type="button" onclick="fetch('/guias/store_multiitems',{method:'POST',body:new URLSearchParams(new FormData(document.querySelector('form')))})">GUARDAR</button></form>'''
         label = '''<body><div style="width:260px;height:380px;border:1px solid black">
         REMITENTE<br>DESTINATARIO<br><svg width="160" height="50"><text x="0" y="20">12345</text></svg><canvas width="80" height="80"></canvas></div></body>'''
         async with async_playwright() as p:
             browser = await p.chromium.launch(executable_path=os.environ['SMARTPOST_TEST_CHROMIUM'])
             context = await browser.new_context(device_scale_factor=2)
+            requests = []
             async def route_handler(route):
                 url = route.request.url
                 if '/guias/nueva-guia-v2' in url:
                     await route.fulfill(status=200, content_type='text/html', body=html)
+                elif '/guias/calcularImporteOnLine' in url:
+                    requests.append(('calculo', parse_qs(route.request.post_data or '')))
+                    data = {'status': '1', 'message': {'status': 'ok', 'retiro_bultos': 1,
+                        'retiro_peso': 1, 'retiro_precio': 2500, 'importe_seguro': 0,
+                        'importe_total_flete': 2500, 'productos_finales': [
+                            {'bultos': '1', 'peso': '1', 'valor_item': 2500, 'peso_mayor': '1'}]}}
+                    await route.fulfill(status=200, content_type='application/json', body=json.dumps(data))
                 elif '/guias/store_multiitems' in url:
+                    requests.append(('guardar', parse_qs(route.request.post_data or '')))
                     await route.fulfill(status=200, content_type='application/json', body='{"status":"1","guia":12345}')
                 elif '/guias/remito/imprimir-guia' in url:
                     await route.fulfill(status=200, content_type='text/html', body=label)
@@ -49,6 +61,12 @@ class EtiquetasBrowserTest(unittest.IsolatedAsyncioTestCase):
                     pedido, '123456-01', folder, lambda _: None)
                 self.assertEqual(result['guia'], '12345')
                 self.assertTrue(Path(result['png']).read_bytes().startswith(b'\x89PNG\r\n\x1a\n'))
+                self.assertEqual([name for name, _ in requests], ['calculo', 'guardar'])
+                self.assertEqual(requests[0][1]['bulto[]'], ['1'])
+                self.assertEqual(requests[0][1]['peso[]'], ['1'])
+                self.assertEqual(requests[0][1]['_token'], ['simulado'])
+                self.assertEqual(requests[1][1]['precio[]'], ['2500'])
+                self.assertEqual(requests[1][1]['totalFlete'], ['2500'])
             await browser.close()
 
     async def test_duplicado_no_abre_el_formulario(self):

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.gui.date_defaults import follow_business_date
+from app.gui.splitters import panel_splitter
 from app.core.config import load_config, resolve_path
 from app.denuncias.narratives import ShipmentLine, generate_unknown_circumstances
 from app.denuncias.input_parser import parse_identifiers
@@ -62,7 +63,10 @@ class DenunciasPage(QWidget):
         top = QHBoxLayout()
         back = QPushButton("← Inicio"); back.clicked.connect(self.back_requested.emit)
         title = QLabel("Denuncias de siniestro"); title.setStyleSheet("font-size:22px;font-weight:800;")
-        top.addWidget(back); top.addWidget(title); top.addStretch(1)
+        self.open_site_btn = QPushButton('Ir a la página de denuncias')
+        self.open_site_btn.setToolTip('Abrí la página oficial para completar la denuncia manualmente.')
+        self.open_site_btn.clicked.connect(self._open_denuncias_site)
+        top.addWidget(back); top.addWidget(title); top.addStretch(1); top.addWidget(self.open_site_btn)
         root.addLayout(top)
         actions = QHBoxLayout()
         self.messages_btn = QPushButton('Ver mensajes')
@@ -102,7 +106,8 @@ class DenunciasPage(QWidget):
         clear.clicked.connect(self._clear_all)
         ib.addWidget(self.lookup_btn); ib.addWidget(clear); ib.addStretch(1)
         iv.addLayout(ib)
-        root.addWidget(input_box)
+        panels = panel_splitter(); panels.setMinimumHeight(820); root.addWidget(panels)
+        panels.addWidget(input_box)
 
         resolved_box = QGroupBox("Pedidos encontrados en Epresis")
         rv = QVBoxLayout(resolved_box)
@@ -115,11 +120,11 @@ class DenunciasPage(QWidget):
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         rv.addWidget(self.table)
-        root.addWidget(resolved_box)
+        panels.addWidget(resolved_box)
 
         # Automatic data review. The operator normally does not need to type here;
         # fields remain editable only for data that Epresis does not provide.
-        middle = QHBoxLayout()
+        middle = panel_splitter(Qt.Horizontal)
         driver_box = QGroupBox("Datos detectados del chofer")
         df = QFormLayout(driver_box)
         self.surname = QLineEdit(); self.name = QLineEdit(); self.dni = QLineEdit()
@@ -132,7 +137,7 @@ class DenunciasPage(QWidget):
         self.phone_prefix.setPlaceholderText("Prefijo"); self.phone.setPlaceholderText("Número")
         ph.addWidget(self.phone_prefix, 1); ph.addWidget(self.phone, 3)
         df.addRow("Teléfono:", phone_row); df.addRow("Email:", self.email)
-        middle.addWidget(driver_box, 1)
+        middle.addWidget(driver_box)
 
         incident_box = QGroupBox("Datos automáticos del hecho")
         inf = QFormLayout(incident_box)
@@ -146,8 +151,8 @@ class DenunciasPage(QWidget):
         inf.addRow("Localidad/Barrio:", self.locality); inf.addRow("Calle:", self.street); inf.addRow("Número:", self.number)
         inf.addRow("Esquina más cercana:", self.corner); inf.addRow("Detalle ubicación:", self.location_detail)
         inf.addRow("¿Violencia/daños?:", self.violence)
-        middle.addWidget(incident_box, 1)
-        root.addLayout(middle)
+        middle.addWidget(incident_box)
+        panels.addWidget(middle)
 
         narrative_box = QGroupBox("Relato automático")
         nv = QVBoxLayout(narrative_box)
@@ -157,7 +162,8 @@ class DenunciasPage(QWidget):
         nr.addWidget(self.random_narrative); nr.addWidget(regen); nr.addStretch(1)
         nv.addLayout(nr)
         self.narrative = QTextEdit(); self.narrative.setMinimumHeight(100)
-        nv.addWidget(self.narrative); root.addWidget(narrative_box)
+        nv.addWidget(self.narrative); panels.addWidget(narrative_box)
+        panels.setSizes([200, 180, 300, 160])
 
         controls = QHBoxLayout()
         self.extension_btn = QPushButton('Abrir en mi Brave')
@@ -180,6 +186,13 @@ class DenunciasPage(QWidget):
         self.logs = QTextEdit(); self.logs.setReadOnly(True); self.logs.setMaximumHeight(120)
         self.logs.setStyleSheet("font-family:Consolas,monospace;font-size:10px;")
         root.addWidget(self.logs)
+
+    def _open_denuncias_site(self):
+        cfg = load_config()
+        address = str((cfg.get('denuncias') or {}).get('gba_url') or 'https://seguridad.gba.gob.ar/#/robo-otros').strip()
+        url = QUrl(address)
+        if url.scheme() not in ('http', 'https') or not url.host() or not QDesktopServices.openUrl(url):
+            QMessageBox.warning(self, 'Página de denuncias', 'No pude abrir la página de denuncias. Revisá la dirección en Configuración y volvé a intentarlo.')
 
     def _open_downloads(self):
         try:

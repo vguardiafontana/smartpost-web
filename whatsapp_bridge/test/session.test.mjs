@@ -116,3 +116,31 @@ test('muestra una causa clara cuando WhatsApp rechaza la versión', async () => 
     assert.equal(engine.status().codigo, 'VERSION_UNSUPPORTED');
   } finally { await engine.close(); }
 });
+
+test('reutiliza grupos y actualiza la caché cuando cambian los participantes', async () => {
+  let client, options, calls = 0;
+  const engine = createEngine('ignored', () => {}, {
+    authFactory: () => ({ state: { creds: { registered: true } }, save() {}, close() {} }),
+    socketFactory: config => {
+      options = config;
+      client = { ev: new EventEmitter(), user: { id: '123:1@s.whatsapp.net' }, async end() {},
+        async groupFetchAllParticipating() {
+          calls++;
+          return { '1@g.us': { id: '1@g.us', subject: 'Grupo de prueba', participants: [{ id: '1@s.whatsapp.net' }] } };
+        } };
+      return client;
+    },
+  });
+  try {
+    client.ev.emit('connection.update', { connection: 'open' });
+    const destination = { tipo: 'grupo', valor: 'Grupo de prueba' };
+    await engine.resolve(destination);
+    await engine.resolve(destination);
+    assert.equal(calls, 1);
+    assert.equal((await options.cachedGroupMetadata('1@g.us')).id, '1@g.us');
+    client.ev.emit('group-participants.update', { id: '1@g.us' });
+    assert.equal(await options.cachedGroupMetadata('1@g.us'), undefined);
+    await engine.resolve(destination);
+    assert.equal(calls, 2);
+  } finally { await engine.close(); }
+});
