@@ -61,6 +61,10 @@ class SearchGuidesBody(BaseModel):
     text: str = Field(default="", max_length=20000)
 
 
+class LabelSearchBody(SearchGuidesBody):
+    request_id: uuid.UUID | None = None
+
+
 class DriverPhoneBody(BaseModel):
     phone: str = Field(default="", max_length=100)
 
@@ -138,6 +142,8 @@ def create_app(
     preview_runner = preview_runner or (lambda ids, sid: _preview_sync(operation_lock, ids, sid))
     search_runner = search_runner or (lambda ids: _search_guides_sync(operation_lock, ids))
     label_search_runner = label_search_runner or (lambda ids: _search_guides_sync(operation_lock, ids, for_labels=True))
+    from app.web.etiquetas_jobs import LabelSearchJobs
+    label_search_jobs = LabelSearchJobs(label_search_runner)
     if denuncia_runner is None:
         from app.web.denuncias import buscar_denuncia
         denuncia_runner = lambda ids: buscar_denuncia(load_config(), ids, operation_lock)
@@ -299,7 +305,7 @@ def create_app(
         return job
 
     @app.post('/api/etiquetas/buscar')
-    async def buscar_pedidos_etiquetas(body: SearchGuidesBody, response: Response,
+    async def buscar_pedidos_etiquetas(body: LabelSearchBody, response: Response,
                                       smartpost_session: str | None = Cookie(default=None, alias=COOKIE_NAME)):
         require_auth(smartpost_session)
         identifiers = extract_identifiers(body.text)
@@ -307,12 +313,28 @@ def create_app(
             raise HTTPException(status_code=400, detail='Pegá al menos una guía, remito o guía agente.')
         if len(identifiers) > 100:
             raise HTTPException(status_code=400, detail='Podés buscar hasta 100 pedidos por vez.')
+        response.headers['Cache-Control'] = 'no-store'
+        if body.request_id:
+            try:
+                return label_search_jobs.create(body.request_id, identifiers)
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from None
         try:
             rows = await asyncio.to_thread(label_search_runner, identifiers)
         except Exception:
+            logging.getLogger(__name__).exception('Falló búsqueda de etiquetas')
             raise HTTPException(status_code=503, detail='No pude buscar los pedidos en Epresis. Volvé a intentar.') from None
-        response.headers['Cache-Control'] = 'no-store'
         return {'rows': rows}
+
+    @app.get('/api/etiquetas/buscar/{job_id}')
+    async def consultar_busqueda_etiquetas(job_id: uuid.UUID, response: Response,
+                                          smartpost_session: str | None = Cookie(default=None, alias=COOKIE_NAME)):
+        require_auth(smartpost_session)
+        response.headers['Cache-Control'] = 'no-store'
+        job = label_search_jobs.get(job_id.hex)
+        if job is None:
+            raise HTTPException(status_code=404, detail='La búsqueda ya no está disponible. Volvé a buscar los pedidos.')
+        return job
 
     @app.post('/api/etiquetas')
     async def crear_etiquetas_web(body: LabelsBody, smartpost_session: str | None = Cookie(default=None, alias=COOKIE_NAME)):

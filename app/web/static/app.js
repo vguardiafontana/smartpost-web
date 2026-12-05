@@ -109,20 +109,39 @@ async function solicitarEtiquetas(path, body, onRetry){
     return api(path,options);
   }
 }
+async function esperarBusquedaEtiquetas(job){
+  const status=$('etiquetasSearchStatus');
+  let failures=0;
+  while(job.status==='running'){
+    status.textContent=failures?'Se cortó la conexión. Volviendo a consultar la misma búsqueda…':job.message;
+    await new Promise(resolve=>setTimeout(resolve,failures?4000:1500));
+    try{
+      job=await api(`/api/etiquetas/buscar/${encodeURIComponent(job.id)}`,{cache:'no-store'});
+      failures=0;
+    }catch(err){
+      if(!(err instanceof TypeError)&&![502,503,504].includes(err.status))throw err;
+      if(++failures>=5)throw new Error('Se perdió la conexión con SmartPost. Volvé a buscar cuando se restablezca.');
+    }
+  }
+  if(job.status==='failed')throw new Error(job.message);
+  return job;
+}
 const etiquetasFields=[['cliente','Cliente'],['remito','Remito original'],['cantidad','Cantidad de etiquetas'],['destinatario','Destinatario'],['calle','Calle'],['altura','Altura'],['piso','Piso'],['dpto','Departamento'],['localidad','Localidad'],['provincia','Provincia'],['codigo_postal','Código postal'],['telefono','Teléfono'],['email','Email']];
 $('etiquetasSearch').addEventListener('click',async()=>{
   const text=$('etiquetasInput').value.trim();if(!text)return toast('Pegá al menos un pedido.');
   $('etiquetasSearch').disabled=true;$('etiquetasCreate').classList.add('hidden');$('etiquetasOrders').innerHTML='';$('etiquetasSearchStatus').textContent='Buscando pedidos…';
+  const request_id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
   try{
-    const data=await solicitarEtiquetas('/api/etiquetas/buscar',{text},()=>{
-      $('etiquetasSearchStatus').textContent='El servidor no respondió. Reintentando la búsqueda…';
+    const job=await solicitarEtiquetas('/api/etiquetas/buscar',{text,request_id},()=>{
+      $('etiquetasSearchStatus').textContent='SmartPost no confirmó la recepción. Volviendo a enviar la misma búsqueda…';
     });
+    const data=await esperarBusquedaEtiquetas(job);
     etiquetasRows=(data.rows||[]).filter(row=>!row.error).map(row=>({...row,cantidad:1}));
     $('etiquetasOrders').innerHTML=etiquetasRows.map((row,i)=>`<div class="row etiqueta-order" data-index="${i}"><strong>Pedido ${esc(row.entrada||row.guia||'')}</strong>${etiquetasFields.map(([key,label])=>`<label>${esc(label)}<input data-label-field="${key}" type="${key==='cantidad'?'number':'text'}" ${key==='cantidad'?'min="1" max="100"':''} value="${esc(row[key]??'')}"></label>`).join('')}</div>`).join('');
     const missing=(data.rows||[]).filter(row=>row.error).map(row=>row.entrada||'Pedido');
     $('etiquetasSearchStatus').textContent=`${etiquetasRows.length} pedido(s) encontrado(s).`+(missing.length?' No encontrados: '+missing.join(', '):'');
     $('etiquetasCreate').classList.toggle('hidden',!etiquetasRows.length);
-  }catch(err){$('etiquetasSearchStatus').textContent=[502,503,504].includes(err.status)||err instanceof TypeError?'No pude comunicarme con SmartPost o Epresis. Volvé a tocar Buscar pedidos.':err.message}finally{$('etiquetasSearch').disabled=false}
+  }catch(err){$('etiquetasSearchStatus').textContent=[502,503,504].includes(err.status)||err instanceof TypeError?'No pude comunicarme con SmartPost. Volvé a tocar Buscar pedidos.':err.message}finally{$('etiquetasSearch').disabled=false}
 });
 $('etiquetasCreate').addEventListener('click',async()=>{
   if(etiquetasBusy)return;

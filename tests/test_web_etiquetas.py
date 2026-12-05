@@ -165,6 +165,45 @@ def test_restart_marks_running_job_interrupted(tmp_path):
     assert labels.get(ident)['results'][0]['guia'] == '123456'
 
 
+def test_label_search_acknowledges_before_epresis_responds(tmp_path):
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    def runner(ids):
+        calls.append(ids)
+        started.set()
+        if not release.wait(timeout=3):
+            raise TimeoutError('El servidor debe responder antes de completar la búsqueda.')
+        return [pedido()]
+
+    labels = LabelJobs(threading.Lock(), store=_FileReportStore(tmp_path))
+    app = create_app(security=WebSecuritySettings(pin='246810', session_secret='x' * 64),
+                     manager=Manager(), label_manager=labels, label_search_runner=runner)
+    with TestClient(app, base_url='https://testserver') as client:
+        client.post('/api/auth/login', json={'pin': '246810'})
+        request_id = uuid.uuid4().hex
+        body = {'text': '12345', 'request_id': request_id}
+        route = '/api/etiquetas/buscar'
+        try:
+            response = client.post(route, json=body)
+            assert response.json()['status'] == 'running'
+            assert started.wait(timeout=1)
+            assert client.post(route, json=body).json()['id'] == request_id
+            assert client.post(route, json={**body, 'text': '55555'}).status_code == 409
+            job_url = route + '/' + request_id
+            assert client.get(job_url).json()['status'] == 'running'
+        finally:
+            release.set()
+        for _ in range(50):
+            job = client.get(job_url).json()
+            if job['status'] != 'running':
+                break
+            time.sleep(.01)
+        assert job['status'] == 'completed'
+        assert job['rows'] == [pedido()]
+        assert calls == [['12345']]
+
+
 def test_mobile_search_and_show_links_without_creating_real_guides():
     from playwright.sync_api import sync_playwright
     browser_path = Path(os.environ.get('SMARTPOST_TEST_CHROMIUM') or '')
@@ -174,12 +213,22 @@ def test_mobile_search_and_show_links_without_creating_real_guides():
     ident = uuid.uuid4().hex
     submitted = []
     polls = []
+    search_polls = []
+    searches = []
     def respond(route):
         url = route.request.url
         if '/api/session' in url: return route.fulfill(json={'today': '2026-12-05'})
         if '/api/states' in url: return route.fulfill(json={'states': []})
         if url.endswith('/api/etiquetas/buscar'):
-            return route.fulfill(json={'rows': [{**pedido(), 'entrada': '12345', 'guia': '12345', 'altura': '1420'}]})
+            request = route.request.post_data_json
+            searches.append(request['request_id'])
+            return route.fulfill(json={'id': request['request_id'], 'status': 'running', 'message': 'Buscando…'})
+        if '/api/etiquetas/buscar/' in url:
+            search_polls.append(url.rsplit('/', 1)[-1])
+            if len(search_polls) == 1:
+                return route.fulfill(status=502)
+            return route.fulfill(json={'status': 'completed',
+                'rows': [{**pedido(), 'entrada': '12345', 'guia': '12345', 'altura': '1420'}]})
         if url.endswith('/api/etiquetas'):
             submitted.append(route.request.post_data_json)
             if len(submitted) == 1:
@@ -211,6 +260,7 @@ def test_mobile_search_and_show_links_without_creating_real_guides():
         page.locator('#etiquetasScreenLock').wait_for(state='visible')
         page.locator('#etiquetasAll').wait_for(state='visible')
         assert len(submitted) == 2 and submitted[0] == submitted[1]
+        assert search_polls == searches * 2
         assert submitted[0]['pedidos'][0]['cantidad'] == '2'
         assert page.locator('#etiquetasAll').get_attribute('href') == 'https://example.invalid/todas'
         assert page.get_by_text('No hay PNG').is_visible()
