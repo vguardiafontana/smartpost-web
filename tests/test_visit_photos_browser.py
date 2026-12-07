@@ -48,7 +48,7 @@ def test_photo_evidence_and_mobile_yes_no_controls():
                 if path == '/':
                     await request.fulfill(body=(static/'index.html').read_text(encoding='utf-8'), content_type='text/html')
                 elif path.startswith('/static/'):
-                    file = static/path.rsplit('/', 1)[-1]
+                    file = static/path.rsplit('/', 1)[-1].split('?', 1)[0]
                     mime = 'text/css' if file.suffix == '.css' else 'application/javascript'
                     await request.fulfill(body=file.read_bytes(), content_type=mime)
                 else:

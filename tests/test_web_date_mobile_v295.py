@@ -31,7 +31,7 @@ def test_mobile_date_at_23_and_selected_date_direct_start(tmp_path):
                 if path == '/':
                     await route.fulfill(body=Path('app/web/static/index.html').read_text(encoding='utf-8'), content_type='text/html')
                 elif path.startswith('/static/'):
-                    file = Path('app/web/static') / path.rsplit('/', 1)[-1]
+                    file = Path('app/web/static') / path.rsplit('/', 1)[-1].split('?', 1)[0]
                     await route.fulfill(body=file.read_bytes(), content_type='text/css' if file.suffix == '.css' else 'application/javascript')
                 else:
                     data = {'authenticated': True} if path == '/api/session' else {'states': [{'id': 70, 'label': 'EN RUTA'}]}
