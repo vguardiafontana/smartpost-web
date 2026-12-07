@@ -2,6 +2,7 @@
 
 - Se mejora la recuperación de Baileys para permitir envíos consecutivos sin reiniciar la aplicación, evitando repetir automáticamente los envíos sin confirmar.
 - Al buscar teléfonos de distribuidores, se revisan perfiles relacionados por DNI o nombre compatible; si hay varios números, se permite elegir.
+- La configuración de reportes de la web espera a cargar los datos antes de permitir modificarlos.
 
 - En Administrar sellers podés activar VISITAS y SAMEDAY EN RUTA por separado y crear reportes globales por estados y servicio, con su grupo de WhatsApp.
 - La web permite configurar los mismos filtros y descargar los reportes generados. La configuración de la web y la de escritorio se guardan por separado.

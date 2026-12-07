@@ -453,8 +453,8 @@ async function sellerAction(path,body){
 }
 $('manageSellersBtn').onclick=async()=>{
   if(sellerBusy)return;const panel=$('sellerManagement');panel.classList.toggle('hidden');if(panel.classList.contains('hidden'))return;
-  $('sellerForm').classList.add('hidden');$('sellerStatus').textContent='Cargando…';sellerBusy=true;
-  try{const [sellers,filters]=await Promise.all([api('/api/report-sellers'),api('/api/report-filters')]);renderSellers(sellers);renderReportFilters(filters)}catch(err){$('sellerRows').innerHTML='';$('sellerStatus').textContent=err.message}finally{sellerBusy=false}
+  $('sellerForm').classList.add('hidden');$('sellerStatus').textContent='Cargando…';$('reportFilterControls').disabled=true;sellerBusy=true;
+  try{const [sellers,filters]=await Promise.all([api('/api/report-sellers'),api('/api/report-filters')]);renderSellers(sellers);renderReportFilters(filters);$('reportFilterControls').disabled=false}catch(err){$('sellerRows').innerHTML='';$('sellerStatus').textContent=err.message}finally{sellerBusy=false}
 };
 $('addSellerBtn').onclick=()=>{if(!sellerBusy)sellerForm()};
 $('cancelSellerBtn').onclick=()=>$('sellerForm').classList.add('hidden');

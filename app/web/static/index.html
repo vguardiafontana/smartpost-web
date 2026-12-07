@@ -174,6 +174,7 @@
         <section id="sellerManagement" class="card hidden">
           <h2>Administración de sellers</h2>
           <h3>Reportes globales</h3>
+          <fieldset id="reportFilterControls" disabled>
           <label class="filter-toggle"><input type="checkbox" id="filterVisits"> Generar VISITAS</label>
           <label class="filter-toggle"><input type="checkbox" id="filterSameday"> Generar SAMEDAY EN RUTA</label>
           <button id="saveFilterSwitches" class="secondary full" type="button">Guardar opciones</button>
@@ -187,6 +188,7 @@
             <p class="muted small">Se usa la fecha seleccionada para Reportes. El servicio se filtra en el archivo descargado.</p>
             <div class="row-actions"><button class="primary" type="submit">Guardar reporte</button><button id="cancelFilterBtn" class="secondary" type="button">Cancelar</button></div>
           </form>
+          </fieldset>
           <p id="filterStatus" class="muted small" role="status"></p>
           <h3>Sellers</h3>
           <button id="addSellerBtn" class="primary full" type="button">+ Agregar seller</button>
