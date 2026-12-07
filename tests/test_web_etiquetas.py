@@ -91,6 +91,71 @@ def test_label_endpoints_auth_and_validation(tmp_path):
         assert client.get('/api/etiquetas/' + job['id']).json()['status'] == 'completed'
 
 
+def test_web_label_search_and_creation_preserve_address_and_accept_text_quantity(tmp_path, monkeypatch):
+    from app.busqueda_guias.service import _details_from_row, _label_details
+    from app.etiquetas.preparacion import preparar_remitos
+    from app.web import etiquetas_jobs
+
+    address_rows = [
+        {'comprador': {'calle': 'San Martín', 'full_address': 'San Martín 1420, Piso 3'}},
+        {'comprador': {'calle': 'Calle 12', 'altura': '0'}, 'dato_flex': {'street_number': 210}},
+        {'domicilio': 'Belgrano 890B Depto 4'},
+        {'comprador': {'calle': 'Mitre', 'full_address': 'Mitre'}},
+    ]
+    labels_from_show = [{}, {}, {}, {'sender_altura': '778', 'Altura': '314'}]
+    rows = []
+    for i, (row, fields) in enumerate(zip(address_rows, labels_from_show)):
+        address = _label_details(_details_from_row(row, str(i), for_labels=True), fields)
+        rows.append({**pedido(), 'remito': str(12345 + i),
+                     **{key: address[key] for key in ('calle', 'altura', 'piso', 'dpto')}})
+    created = []
+
+    async def create_simulated(_cfg, pedidos, _folder, _progress, **_callbacks):
+        for item in pedidos:
+            remitos = preparar_remitos(item['remito'], item['cantidad'], set())
+            created.append((item['calle'], item['altura'], [r.remito for r in remitos]))
+
+    monkeypatch.setattr(etiquetas_jobs, 'crear_etiquetas', create_simulated)
+    monkeypatch.setattr(etiquetas_jobs, 'resolve_path', lambda *_: tmp_path)
+    labels = LabelJobs(threading.Lock(), store=_FileReportStore(tmp_path / 'store'))
+    app = create_app(security=WebSecuritySettings(pin='246810', session_secret='x' * 64),
+                     manager=Manager(), label_manager=labels, label_search_runner=lambda _ids: rows)
+    with TestClient(app, base_url='https://testserver') as client:
+        assert client.post('/api/etiquetas/buscar', json={'text': '12345'}).status_code == 401
+        client.post('/api/auth/login', json={'pin': '246810'})
+        response = client.post('/api/etiquetas/buscar', json={'text': '12345'})
+        assert response.status_code == 200
+        pedidos = response.json()['rows']
+        assert [(row['calle'], row['altura']) for row in pedidos] == [
+            ('San Martín', '1420'), ('Calle 12', '210'), ('Belgrano', '890B'), ('Mitre', '314'),
+        ]
+        assert pedidos[0]['piso'] == '3'
+        assert pedidos[2]['dpto'] == '4'
+        pedidos.append({**pedido(), 'remito': '12349', 'calle': 'Calle 9'})
+        pedidos[0]['cantidad'] = '2'
+        body = {'request_id': uuid.uuid4().hex, 'pedidos': pedidos}
+        bad_orders = [{**pedidos[0], 'cantidad': 1.5}]
+        assert client.post('/api/etiquetas', json={**body, 'pedidos': bad_orders}).status_code == 400
+        response = client.post('/api/etiquetas', json=body)
+        assert response.status_code == 200
+        job = wait_job(labels, response.json()['id'])
+        assert job['status'] == 'completed', job['error']
+        assert created[0] == ('San Martín', '1420', ['12345-01', '12345-02'])
+        assert created[-1] == ('Calle 9', '0', ['12349-01'])
+
+
+@pytest.mark.parametrize(('calle', 'domicilio', 'esperado'), [
+    ('Calle 9', 'Calle 9', ('Calle 9', '0')),
+    ('San Martín', 'San Martín S/N', ('San Martín', '0')),
+    ('', 'Av. 9 de Julio N° 1345, Primer Piso', ('Av. 9 de Julio', '1345')),
+    ('', 'Calle 12 345 piso 3', ('Calle 12', '345')),
+    ('', 'Ruta 3, Piso 2', ('Ruta 3', '0')),
+])
+def test_label_address_distinguishes_house_number_from_street_and_floor(calle, domicilio, esperado):
+    from app.etiquetas.preparacion import direccion_etiqueta
+    assert direccion_etiqueta(calle, '', domicilio) == esperado
+
+
 def test_restart_marks_running_job_interrupted(tmp_path):
     store = _FileReportStore(tmp_path)
     ident = uuid.uuid4().hex
@@ -98,6 +163,45 @@ def test_restart_marks_running_job_interrupted(tmp_path):
     labels = LabelJobs(threading.Lock(), runner=lambda *args: None, store=store)
     assert labels.get(ident)['status'] == 'interrupted'
     assert labels.get(ident)['results'][0]['guia'] == '123456'
+
+
+def test_label_search_acknowledges_before_epresis_responds(tmp_path):
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    def runner(ids):
+        calls.append(ids)
+        started.set()
+        if not release.wait(timeout=3):
+            raise TimeoutError('El servidor debe responder antes de completar la búsqueda.')
+        return [pedido()]
+
+    labels = LabelJobs(threading.Lock(), store=_FileReportStore(tmp_path))
+    app = create_app(security=WebSecuritySettings(pin='246810', session_secret='x' * 64),
+                     manager=Manager(), label_manager=labels, label_search_runner=runner)
+    with TestClient(app, base_url='https://testserver') as client:
+        client.post('/api/auth/login', json={'pin': '246810'})
+        request_id = uuid.uuid4().hex
+        body = {'text': '12345', 'request_id': request_id}
+        route = '/api/etiquetas/buscar'
+        try:
+            response = client.post(route, json=body)
+            assert response.json()['status'] == 'running'
+            assert started.wait(timeout=1)
+            assert client.post(route, json=body).json()['id'] == request_id
+            assert client.post(route, json={**body, 'text': '55555'}).status_code == 409
+            job_url = route + '/' + request_id
+            assert client.get(job_url).json()['status'] == 'running'
+        finally:
+            release.set()
+        for _ in range(50):
+            job = client.get(job_url).json()
+            if job['status'] != 'running':
+                break
+            time.sleep(.01)
+        assert job['status'] == 'completed'
+        assert job['rows'] == [pedido()]
+        assert calls == [['12345']]
 
 
 def test_mobile_search_and_show_links_without_creating_real_guides():
@@ -108,18 +212,34 @@ def test_mobile_search_and_show_links_without_creating_real_guides():
     root = Path('app/web/static')
     ident = uuid.uuid4().hex
     submitted = []
+    polls = []
+    search_polls = []
+    searches = []
     def respond(route):
         url = route.request.url
         if '/api/session' in url: return route.fulfill(json={'today': '2026-12-05'})
         if '/api/states' in url: return route.fulfill(json={'states': []})
-        if '/api/search-guides' in url:
-            return route.fulfill(json={'rows': [{**pedido(), 'entrada': '12345', 'guia': '12345'}]})
+        if url.endswith('/api/etiquetas/buscar'):
+            request = route.request.post_data_json
+            searches.append(request['request_id'])
+            return route.fulfill(json={'id': request['request_id'], 'status': 'running', 'message': 'Buscando…'})
+        if '/api/etiquetas/buscar/' in url:
+            search_polls.append(url.rsplit('/', 1)[-1])
+            if len(search_polls) == 1:
+                return route.fulfill(status=502)
+            return route.fulfill(json={'status': 'completed',
+                'rows': [{**pedido(), 'entrada': '12345', 'guia': '12345', 'altura': '1420'}]})
         if url.endswith('/api/etiquetas'):
             submitted.append(route.request.post_data_json)
+            if len(submitted) == 1:
+                return route.fulfill(status=502)
             return route.fulfill(json={'id': ident, 'status': 'queued'})
         if '/api/etiquetas/' in url:
+            polls.append(url)
+            if len(polls) == 1:
+                return route.fulfill(json={'id': ident, 'status': 'running', 'message': 'Preparando etiqueta'})
             return route.fulfill(json={'id': ident, 'status': 'completed', 'message': 'Listo',
-                'results': [{'guia': '123456', 'remito': '12345-01', 'url': 'https://example.invalid/etiqueta', 'png_error': 'No hay PNG'}],
+                'results': [{'guia': '123456', 'remito': '12345-01', 'existente': True, 'url': 'https://example.invalid/etiqueta', 'png_error': 'No hay PNG'}],
                 'url_todas': 'https://example.invalid/todas'})
         name = url.split('/')[-1].split('?')[0] or 'index.html'
         path = root / name
@@ -134,10 +254,15 @@ def test_mobile_search_and_show_links_without_creating_real_guides():
         page.locator('#openEtiquetasBtn').click()
         page.locator('#etiquetasInput').fill('12345')
         page.locator('#etiquetasSearch').click()
+        assert page.locator('[data-label-field="altura"]').input_value() == '1420'
         page.locator('[data-label-field="cantidad"]').fill('2')
         page.locator('#etiquetasCreate').click()
+        page.locator('#etiquetasScreenLock').wait_for(state='visible')
         page.locator('#etiquetasAll').wait_for(state='visible')
+        assert len(submitted) == 2 and submitted[0] == submitted[1]
+        assert search_polls == searches * 2
         assert submitted[0]['pedidos'][0]['cantidad'] == '2'
         assert page.locator('#etiquetasAll').get_attribute('href') == 'https://example.invalid/todas'
         assert page.get_by_text('No hay PNG').is_visible()
+        assert page.get_by_text('Guía 123456 · Existente').is_visible()
         browser.close()

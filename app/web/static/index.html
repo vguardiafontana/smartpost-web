@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-title" content="SmartPost">
   <link rel="manifest" href="/static/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/static/icon-180.png">
-  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/app.css?v=reportes-filtros-2">
   <title>SmartPost</title>
 </head>
 <body>
@@ -97,6 +97,7 @@
         </section>
         <section id="etiquetasJob" class="card stack hidden">
           <h2>Resultado</h2><p id="etiquetasProgress" role="status" aria-live="polite"></p>
+          <p id="etiquetasScreenLock" class="muted small hidden">Lote recibido. Podés bloquear la pantalla y volver más tarde a ver el resultado.</p>
           <div id="etiquetasResults" class="rows"></div>
           <a id="etiquetasAll" class="link-btn full hidden" target="_blank" rel="noopener noreferrer">Abrir todas las etiquetas en Epresis</a>
           <p class="muted small">Para abrir los enlaces puede que tengas que iniciar sesión en Epresis desde el celular. Si se interrumpe el proceso, revisá las guías creadas antes de volver a intentarlo.</p>
@@ -247,6 +248,6 @@
 
     <div id="toast" class="toast hidden"></div>
   </main>
-  <script src="/static/app.js" defer></script>
+  <script src="/static/app.js?v=reportes-filtros-2" defer></script>
 </body>
 </html>

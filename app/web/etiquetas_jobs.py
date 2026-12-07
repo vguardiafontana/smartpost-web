@@ -1,16 +1,71 @@
 """Creación de etiquetas en segundo plano con resultados parciales persistentes."""
 import asyncio
 import json
+import logging
 import os
 import threading
+import time
 import uuid
 from copy import deepcopy
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from app.core.config import load_config, resolve_path
-from app.etiquetas.service import crear_etiquetas, url_etiquetas
+from app.etiquetas.preparacion import altura_valida, cantidad_etiquetas
+from app.etiquetas.service import ErrorEtiqueta, crear_etiquetas, url_etiquetas
 from app.web.report_jobs import _FileReportStore, _PostgresReportStore
+
+
+class LabelSearchJobs:
+    """Ejecuta consultas de solo lectura sin mantener abierta la solicitud web."""
+
+    def __init__(self, runner):
+        self.runner = runner
+        self.jobs = {}
+        self.lock = threading.Lock()
+
+    def create(self, request_id, identifiers):
+        job_id = request_id.hex
+        with self.lock:
+            cutoff = time.monotonic() - 900
+            self.jobs = {key: job for key, job in self.jobs.items()
+                         if job['status'] == 'running' or job['updated'] >= cutoff}
+            job = self.jobs.get(job_id)
+            if job is not None:
+                if job['identifiers'] != identifiers:
+                    raise ValueError('Esa búsqueda ya corresponde a otros pedidos.')
+                return self._public(job)
+            for active in self.jobs.values():
+                if active['status'] == 'running':
+                    if active['identifiers'] == identifiers:
+                        return self._public(active)
+                    raise ValueError('Ya hay otra búsqueda de etiquetas en curso. Esperá a que termine.')
+            while len(self.jobs) >= 8:
+                self.jobs.pop(next(iter(self.jobs)))
+            job = dict(id=job_id, status='running', identifiers=list(identifiers), updated=time.monotonic(),
+                       message='Buscando pedidos en Epresis. Si hay otra operación en curso, la consulta espera su turno.')
+            self.jobs[job_id] = job
+            threading.Thread(target=self._run, args=(job_id, list(identifiers)), daemon=True).start()
+            return self._public(job)
+
+    def get(self, job_id):
+        with self.lock:
+            job = self.jobs.get(job_id)
+            return self._public(job) if job is not None else None
+
+    @staticmethod
+    def _public(job):
+        return {key: value for key, value in job.items() if key not in {'identifiers', 'updated'}}
+
+    def _run(self, job_id, identifiers):
+        try:
+            result = dict(status='completed', rows=self.runner(identifiers))
+        except Exception:
+            logging.getLogger(__name__).exception('Falló búsqueda de etiquetas %s', job_id)
+            result = dict(status='failed',
+                          message=f'No pude completar la consulta en Epresis. Código de búsqueda {job_id[:8]}.')
+        with self.lock:
+            self.jobs[job_id].update(result, updated=time.monotonic())
 
 
 class _PostgresLabelStore(_PostgresReportStore):
@@ -53,7 +108,13 @@ class LabelJobs:
         cfg = load_config()
         folder = resolve_path(cfg, 'work') / ('etiquetas-web-' + job['id'])
         folder.mkdir(parents=True, exist_ok=True)
-        return asyncio.run(crear_etiquetas(cfg, job['pedidos'], folder, progress, on_created=created, on_result=result))
+        pedidos = [
+            {**pedido, 'cantidad': cantidad_etiquetas(pedido.get('cantidad')),
+             'altura': altura_valida(pedido.get('altura')) or '0'}
+            for pedido in job['pedidos']
+        ]
+        return asyncio.run(crear_etiquetas(cfg, pedidos, folder, progress, on_created=created, on_result=result,
+                                          reutilizar=True))
 
     def _save(self, job):
         self.store.save(job)
@@ -105,6 +166,8 @@ class LabelJobs:
                 if row is None:
                     row = {'guia': item['guia'], 'remito': item['remito'], 'url': item['url']}
                     rows.append(row)
+                if item.get('existente'):
+                    row['existente'] = True
                 if item.get('png'):
                     artifact_id = uuid.uuid4().hex
                     data = Path(item['png']).read_bytes()
@@ -124,7 +187,9 @@ class LabelJobs:
                 self.runner(job, lambda message: update(message=message), record, record)
                 with self.lock:
                     job = self.store.get(job_id)
-                    job.update(status='completed', message='Etiquetas creadas.')
+                    job.update(status='completed', message='Etiquetas listas.')
                     self._save(job)
+        except ErrorEtiqueta as exc:
+            update(status='failed', message='No se pudo completar el lote.', error=str(exc)[:600])
         except Exception as exc:
             update(status='failed', message='La creación se interrumpió. Revisá las guías creadas antes de reintentar.', error=str(exc)[:600])
