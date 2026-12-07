@@ -271,7 +271,8 @@ function renderReportJob(job){
     if(job.status==='completed'){
       const reports=(job.artifacts||[]).filter(a=>a.kind==='report').length,vis=(job.artifacts||[]).some(a=>a.kind==='visitas');
       const nodata=(job.no_data||[]).length?` · ${(job.no_data||[]).length} cliente(s) sin guías`:'';
-      $('reportsMeta').innerHTML=`<strong>${reports}</strong> reporte(s)${vis?' · VISITAS listo':''}${nodata}`;
+      const emptyFilters=(job.filter_no_data||[]).length?' · Sin resultados: '+job.filter_no_data.map(esc).join(', '):'';
+      $('reportsMeta').innerHTML=`<strong>${reports}</strong> reporte(s)${vis?' · VISITAS listo':''}${nodata}${emptyFilters}`;
       $('reportsRows').innerHTML=(job.artifacts||[]).map(a=>reportArtifactRow(job,a)).join('');bindCopyButtons();$('retryReportsBtn').classList.add('hidden');
     }else{$('reportsMeta').textContent='La generación no terminó.';$('reportsRows').innerHTML='<div class="row"><div class="row-detail">Podés reintentar. El detalle técnico queda en los logs.</div></div>';$('retryReportsBtn').classList.remove('hidden')}
   }
@@ -398,7 +399,7 @@ async function sellerAction(path,body){
 $('manageSellersBtn').onclick=async()=>{
   if(sellerBusy)return;const panel=$('sellerManagement');panel.classList.toggle('hidden');if(panel.classList.contains('hidden'))return;
   $('sellerForm').classList.add('hidden');$('sellerStatus').textContent='Cargando…';sellerBusy=true;
-  try{renderSellers(await api('/api/report-sellers'))}catch(err){$('sellerRows').innerHTML='';$('sellerStatus').textContent=err.message}finally{sellerBusy=false}
+  try{const [sellers,filters]=await Promise.all([api('/api/report-sellers'),api('/api/report-filters')]);renderSellers(sellers);renderReportFilters(filters)}catch(err){$('sellerRows').innerHTML='';$('sellerStatus').textContent=err.message}finally{sellerBusy=false}
 };
 $('addSellerBtn').onclick=()=>{if(!sellerBusy)sellerForm()};
 $('cancelSellerBtn').onclick=()=>$('sellerForm').classList.add('hidden');
@@ -406,3 +407,25 @@ $('sellerForm').onsubmit=async e=>{
   e.preventDefault();const days=[...$('sellerDays').querySelectorAll('input:checked')].map(el=>Number(el.value));if(!days.length)return toast('Elegí al menos un día.');
   await sellerAction('/api/report-sellers',{original:sellerOriginal,seller:$('sellerName').value,client:$('sellerClient').value,days});
 };
+
+let reportFilterData={visitas:true,sameday:true,custom:[]}, editingFilter=-1, filtersBusy=false;
+function renderReportFilters(data){
+  reportFilterData=data;$('filterVisits').checked=data.visitas;$('filterSameday').checked=data.sameday;
+  $('filterRows').innerHTML=(data.custom||[]).map((item,i)=>`<div class="row"><strong>${esc(item.name)}</strong><div class="row-detail">${esc(item.service||'Todos los servicios')} · ${item.enabled?'Activo':'Inactivo'}</div><div class="row-actions"><button class="secondary" data-filter-edit="${i}">Editar</button><button class="secondary" data-filter-delete="${i}">Eliminar</button></div></div>`).join('');
+  $('filterRows').querySelectorAll('[data-filter-edit]').forEach(button=>button.onclick=()=>editReportFilter(Number(button.dataset.filterEdit)));
+  $('filterRows').querySelectorAll('[data-filter-delete]').forEach(button=>button.onclick=async()=>{const i=Number(button.dataset.filterDelete);if(confirm(`¿Eliminar ${reportFilterData.custom[i].name}?`)){const custom=reportFilterData.custom.filter((_,n)=>n!==i);await saveReportFilters({...reportFilterData,custom})}});
+  $('filterStatus').textContent='';
+}
+function editReportFilter(index=-1){
+  editingFilter=index;const item=index<0?{}:reportFilterData.custom[index];$('filterName').value=item.name||'';$('filterService').value=item.service||'';$('filterEnabled').checked=item.enabled!==false;
+  $('filterStates').innerHTML=[...$('stateSelect').options].map(option=>`<label><input type="checkbox" value="${esc(option.value)}" ${(item.states||[]).includes(Number(option.value))?'checked':''}> ${esc(option.textContent)}</label>`).join('');
+  $('filterForm').classList.remove('hidden');
+}
+async function saveReportFilters(data){
+  if(filtersBusy)return;filtersBusy=true;
+  try{renderReportFilters(await api('/api/report-filters',{method:'POST',body:JSON.stringify(data)}));$('filterForm').classList.add('hidden');toast('Opciones guardadas')}
+  catch(err){$('filterStatus').textContent=err.message;toast(err.message)}finally{filtersBusy=false}
+}
+$('saveFilterSwitches').onclick=()=>saveReportFilters({...reportFilterData,visitas:$('filterVisits').checked,sameday:$('filterSameday').checked});
+$('addFilterBtn').onclick=()=>editReportFilter();$('cancelFilterBtn').onclick=()=>$('filterForm').classList.add('hidden');
+$('filterForm').onsubmit=async e=>{e.preventDefault();const states=[...$('filterStates').querySelectorAll('input:checked')].map(el=>Number(el.value));if(!states.length)return toast('Elegí al menos un estado.');const custom=[...reportFilterData.custom],old=editingFilter<0?{}:custom[editingFilter];const value={...old,name:$('filterName').value,service:$('filterService').value,enabled:$('filterEnabled').checked,states};if(editingFilter<0)custom.push(value);else custom[editingFilter]=value;await saveReportFilters({...reportFilterData,visitas:$('filterVisits').checked,sameday:$('filterSameday').checked,custom})};

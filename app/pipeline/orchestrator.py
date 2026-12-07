@@ -18,6 +18,7 @@ from app.procesamiento.processor import process_batch
 from app.delivery.report_delivery import send_reports
 from app.visitas.excel import convert_visits_csv_to_xlsx
 from app.visitas.service import download_visits
+from app.reportes.filter_reports import desktop_options, validate
 
 
 def _archive_raws(cfg: dict, run: RunContext, raw_files: list[Path], logger) -> Path | None:
@@ -83,6 +84,9 @@ def run_pipeline(cfg: dict, run: RunContext, state: StateDB, logger, visible_epr
     run.work_dir.mkdir(parents=True, exist_ok=True)
     summary: dict = {"run_id": run.run_id, "date": run.date_ddmmyyyy, "dry_run": run.dry_run}
     try:
+        options = validate(desktop_options(cfg), cfg, require_group=True)
+        enabled_filters = [item for item in options.get('custom', []) if item.get('enabled', True)]
+        global_cfg = {**cfg, 'visitas': {**(cfg.get('visitas') or {}), 'enabled': True}}
         logger.info("========== SMARTPOST UNIFICADO ==========")
         logger.info("Fecha operativa: %s", run.date_ddmmyyyy)
 
@@ -98,12 +102,12 @@ def run_pipeline(cfg: dict, run: RunContext, state: StateDB, logger, visible_epr
             raise RuntimeError("Epresis terminó con errores: " + "; ".join(f"{s}: {e}" for s, e in errors.items()))
         emit("epresis", "ok", no_data=no_data, downloaded=sorted(downloaded))
         raw_files = [Path(r.local_file) for r in downloaded.values()]
-        if not raw_files:
+        if not raw_files and not (options['visitas'] or options['sameday'] or enabled_filters):
             raise RuntimeError("No se descargó ningún archivo con datos.")
 
         # 2) PROCESAMIENTO + REPORTE
         emit("reportes", "running")
-        processed = process_batch(cfg, run, state, raw_files, set(downloaded), logger)
+        processed = process_batch(cfg, run, state, raw_files, set(downloaded), logger) if raw_files else {'reports': {}, 'blocked': []}
         summary["processing"] = processed
         if processed.get("blocked"):
             emit("reportes", "error", blocked=processed.get("blocked", []), reports=processed.get("reports", {}))
@@ -118,9 +122,9 @@ def run_pipeline(cfg: dict, run: RunContext, state: StateDB, logger, visible_epr
         # 3) VISITAS (búsqueda global por estados, sin cliente)
         visits_path = None
         visits_raw = None
-        if (cfg.get("visitas") or {}).get("enabled", True):
+        if options['visitas']:
             emit("visitas", "running")
-            visits_download = asyncio.run(download_visits(cfg, run, logger, visible=visible_epresis))
+            visits_download = asyncio.run(download_visits(global_cfg, run, logger, visible=visible_epresis))
             summary["visitas"] = {
                 "download_status": visits_download.status,
                 "rows_hint": visits_download.rows_hint,
@@ -149,9 +153,9 @@ def run_pipeline(cfg: dict, run: RunContext, state: StateDB, logger, visible_epr
         # Additional report is based on the actual business day at launch.
         en_ruta_path = None
         en_ruta_raw = None
-        if (cfg.get("visitas") or {}).get("enabled", True):
+        if options['sameday']:
             today_run = RunContext(run.run_id, started_at, run.work_dir, run.dry_run)
-            route = asyncio.run(download_visits(cfg, today_run, logger, visible=visible_epresis, en_ruta_sameday=True))
+            route = asyncio.run(download_visits(global_cfg, today_run, logger, visible=visible_epresis, en_ruta_sameday=True))
             summary["en_ruta_sameday"] = {"status": route.status, "error": route.error}
             if route.status == "error":
                 raise RuntimeError("SAMEDAY en ruta terminó con error: " + str(route.error))
@@ -162,6 +166,30 @@ def run_pipeline(cfg: dict, run: RunContext, state: StateDB, logger, visible_epr
                 if route_excel.get("status") == "generated":
                     en_ruta_path = Path(route_excel["path"])
                 summary["en_ruta_sameday"].update(route_excel)
+        else:
+            summary['en_ruta_sameday'] = {'status': 'disabled'}
+
+        filtered_reports, filtered_raw, filter_status = [], [], []
+        for item in enabled_filters:
+            emit('visitas', 'running', message='Preparando ' + item['name'])
+            result = asyncio.run(download_visits(global_cfg, run, logger, visible=visible_epresis,
+                                                  state_ids_override=item['states'], report_key=item['id']))
+            if result.status == 'error':
+                raise RuntimeError(item['name'] + ': ' + str(result.error))
+            if result.status != 'downloaded':
+                filter_status.append({'name': item['name'], 'status': result.status})
+                continue
+            raw = Path(result.local_file)
+            archived_raw = raw.with_name(item['id'] + '_' + raw.name)
+            shutil.copy2(raw, archived_raw); filtered_raw.append(archived_raw)
+            custom_cfg = {**global_cfg, 'visitas': {**global_cfg['visitas'], 'filename': item['name'] + ' {date_short}.xlsx'}}
+            output = convert_visits_csv_to_xlsx(custom_cfg, run, raw, logger, service_filter=item.get('service', ''))
+            filter_status.append({'name': item['name'], 'status': output.get('status'), 'rows': output.get('rows')})
+            if output.get('status') == 'generated':
+                filtered_reports.append({**item, 'path': Path(output['path'])})
+        summary['reportes_filtros'] = filter_status
+        if enabled_filters:
+            emit('visitas', 'ok', reportes_filtros=filter_status)
 
         # 4) WHATSAPP
         emit("whatsapp", "running")
@@ -174,6 +202,7 @@ def run_pipeline(cfg: dict, run: RunContext, state: StateDB, logger, visible_epr
                 logger=logger,
                 visits_path=visits_path,
                 en_ruta_path=en_ruta_path,
+                **({'filtered_reports': filtered_reports} if filtered_reports else {}),
             )
         )
         summary["whatsapp"] = send_results
@@ -205,6 +234,7 @@ def run_pipeline(cfg: dict, run: RunContext, state: StateDB, logger, visible_epr
             archive_inputs.append(visits_raw)
         if en_ruta_raw is not None and en_ruta_raw.exists():
             archive_inputs.append(en_ruta_raw)
+        archive_inputs.extend(raw for raw in filtered_raw if raw.exists())
         _archive_raws(cfg, run, archive_inputs, logger)
 
         if run.dry_run:

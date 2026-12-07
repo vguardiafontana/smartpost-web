@@ -299,6 +299,8 @@ class SettingsDialog(QDialog):
             "filename": visits_filename,
             "estados": visits_states,
         }
+        if isinstance(self.cfg.get('reportes_por_filtro'), dict):
+            self.cfg['reportes_por_filtro']['visitas'] = self.visits_enabled.isChecked()
         self.cfg["app"]["raw_retention_days"] = self.retention.value()
         for row, seller in enumerate(self.cfg["sellers"]):
             seller["enabled"] = self.table.item(row, 0).checkState() == Qt.Checked

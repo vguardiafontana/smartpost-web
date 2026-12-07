@@ -174,8 +174,10 @@ def _process_batch_portable(cfg: dict, run: RunContext, raw_files: list[Path], e
 
 def generate_reports_and_visits(selected_date: datetime, progress: Callable[[str, int, int], None] | None = None, requested_at: datetime | None = None) -> dict[str, Any]:
     requested_at = requested_at or business_now()
-    from app.web.report_sellers import apply_report_sellers
+    from app.web.report_sellers import apply_report_sellers, filter_options
     cfg = apply_report_sellers(load_config())
+    options = filter_options(cfg)
+    global_cfg = {**cfg, 'visitas': {**(cfg.get('visitas') or {}), 'enabled': True}}
     run_id = selected_date.strftime("web_reportes_%Y%m%d_") + datetime.now().strftime("%H%M%S")
     work_dir = resolve_path(cfg, "work") / run_id
     run = RunContext(run_id=run_id, selected_date=selected_date, work_dir=work_dir, dry_run=False)
@@ -204,8 +206,8 @@ def generate_reports_and_visits(selected_date: datetime, progress: Callable[[str
 
         if progress: progress("Generando VISITAS…", 3, 4)
         visits_status = "disabled"
-        if (cfg.get("visitas") or {}).get("enabled", True):
-            vd = asyncio.run(download_visits(cfg, run, logger, visible=False))
+        if options['visitas']:
+            vd = asyncio.run(download_visits(global_cfg, run, logger, visible=False))
             visits_status = vd.status
             if vd.status == "error": raise RuntimeError("VISITAS terminó con error: " + str(vd.error))
             if vd.status == "downloaded":
@@ -215,10 +217,10 @@ def generate_reports_and_visits(selected_date: datetime, progress: Callable[[str
                 visits_status = "generated"
             elif vd.status == "no_data": visits_status = "no_data"
 
-        if (cfg.get("visitas") or {}).get("enabled", True):
+        if options['sameday']:
             if progress: progress("Generando SAMEDAY en ruta…", 3, 4)
             today_run = RunContext(run.run_id, requested_at, run.work_dir, run.dry_run)
-            route = asyncio.run(download_visits(cfg, today_run, logger, visible=False, en_ruta_sameday=True))
+            route = asyncio.run(download_visits(global_cfg, today_run, logger, visible=False, en_ruta_sameday=True))
             if route.status == "error": raise RuntimeError("SAMEDAY en ruta terminó con error: " + str(route.error))
             if route.status == "downloaded":
                 route_cfg = {**cfg, "visitas": {**(cfg.get("visitas") or {}), "filename": "SAMEDAY EN RUTA {date_short}.xlsx"}}
@@ -227,6 +229,23 @@ def generate_reports_and_visits(selected_date: datetime, progress: Callable[[str
                     vp = Path(info["path"])
                     artifacts.append({"kind": "en_ruta_sameday", "seller": "SAMEDAY EN RUTA", "path": str(vp), "filename": vp.name, "message": str((cfg.get("visitas") or {}).get("whatsapp_message", ""))})
 
+        filter_no_data = []
+        for item in options.get('custom', []):
+            if not item.get('enabled', True): continue
+            if progress: progress('Generando ' + item['name'] + '…', 3, 4)
+            found = asyncio.run(download_visits(global_cfg, run, logger, visible=False,
+                                                  state_ids_override=item['states'], report_key=item['id']))
+            if found.status == 'error': raise RuntimeError(item['name'] + ': ' + str(found.error))
+            if found.status != 'downloaded':
+                filter_no_data.append(item['name']); continue
+            report_cfg = {**global_cfg, 'visitas': {**global_cfg['visitas'], 'filename': item['name'] + ' {date_short}.xlsx'}}
+            info = convert_visits_csv_to_xlsx_portable(report_cfg, run, Path(found.local_file), logger, service_filter=item.get('service', ''))
+            if info.get('status') == 'generated':
+                path = Path(info['path'])
+                artifacts.append({'kind': 'filter_report', 'seller': item['name'], 'path': str(path), 'filename': path.name, 'message': ''})
+            else:
+                filter_no_data.append(item['name'])
+
         if progress: progress("Preparando descarga conjunta…", 4, 4)
         bundle = resolve_path(cfg, "reports") / run.date_ddmmyyyy / f"SMARTPOST REPORTES Y VISITAS {run.date_short}.zip"
         bundle.parent.mkdir(parents=True, exist_ok=True)
@@ -234,6 +253,6 @@ def generate_reports_and_visits(selected_date: datetime, progress: Callable[[str
             for item in artifacts:
                 zf.write(item["path"], arcname=item["filename"])
         artifacts.append({"kind": "all", "seller": "TODOS", "path": str(bundle), "filename": bundle.name, "message": ""})
-        return {"date": run.date_ddmmyyyy, "no_data": no_data, "visitas_status": visits_status, "artifacts": artifacts}
+        return {"date": run.date_ddmmyyyy, "no_data": no_data, "filter_no_data": filter_no_data, "visitas_status": visits_status, "artifacts": artifacts}
     finally:
         state.close()

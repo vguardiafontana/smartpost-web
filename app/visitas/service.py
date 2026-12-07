@@ -29,17 +29,17 @@ def _state_ids(cfg: dict) -> list[int]:
     return [int(item["id"]) for item in (visits.get("estados") or [])]
 
 
-async def _download_once(cfg: dict, run: RunContext, logger, visible: bool = False, en_ruta_sameday: bool = False) -> VisitsDownloadResult:
+async def _download_once(cfg: dict, run: RunContext, logger, visible: bool = False, en_ruta_sameday: bool = False, state_ids_override=None, report_key=None) -> VisitsDownloadResult:
     visits_cfg = cfg.get("visitas") or {}
     if not visits_cfg.get("enabled", True):
         return VisitsDownloadResult(status="disabled")
 
-    state_ids = [70] if en_ruta_sameday else _state_ids(cfg)
+    state_ids = list(state_ids_override) if state_ids_override is not None else ([70] if en_ruta_sameday else _state_ids(cfg))
     if not state_ids:
         return VisitsDownloadResult(status="error", error="No hay estados configurados para VISITAS.")
 
     settings = epresis_settings(cfg)
-    raw_dir = run.work_dir / ("en_ruta_sameday" if en_ruta_sameday else "visitas") / "raw"
+    raw_dir = run.work_dir / (('filtro_' + report_key) if report_key else ("en_ruta_sameday" if en_ruta_sameday else "visitas")) / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
     date_text = run.date_slash
 
@@ -100,11 +100,12 @@ async def _download_once(cfg: dict, run: RunContext, logger, visible: bool = Fal
             await context.close()
 
 
-async def download_visits(cfg: dict, run: RunContext, logger, visible: bool = False, en_ruta_sameday: bool = False) -> VisitsDownloadResult:
+async def download_visits(cfg: dict, run: RunContext, logger, visible: bool = False, en_ruta_sameday: bool = False, state_ids_override=None, report_key=None) -> VisitsDownloadResult:
     """Download the global VISITAS export with one automatic session retry."""
     for attempt in (1, 2):
         try:
-            return await _download_once(cfg, run, logger, visible=visible, en_ruta_sameday=en_ruta_sameday)
+            extra = {'state_ids_override': state_ids_override, 'report_key': report_key} if state_ids_override is not None else {}
+            return await _download_once(cfg, run, logger, visible=visible, en_ruta_sameday=en_ruta_sameday, **extra)
         except NoDataDetected:
             return VisitsDownloadResult(status="no_data", rows_hint=0)
         except SessionExpired as exc:

@@ -154,7 +154,7 @@ class ReportJobManager:
                 p=Path(item['path']); aid=uuid.uuid4().hex
                 meta={'id':aid,'kind':item['kind'],'seller':item['seller'],'filename':item['filename'],'message':item.get('message',''),'content_type':'application/zip' if p.suffix.lower()=='.zip' else 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}
                 self._store.put_artifact(jid,meta,p.read_bytes()); metas.append(meta)
-            job=self.get_job(jid) or job; job['status']='completed'; job['finished_at']=_now(); job['progress']={'current':4,'total':4,'message':'Terminado.'}; job['artifacts']=metas; job['no_data']=result.get('no_data',[]); job['visitas_status']=result.get('visitas_status'); self._save(job)
+            job=self.get_job(jid) or job; job['status']='completed'; job['finished_at']=_now(); job['progress']={'current':4,'total':4,'message':'Terminado.'}; job['artifacts']=metas; job['no_data']=result.get('no_data',[]); job['filter_no_data']=result.get('filter_no_data',[]); job['visitas_status']=result.get('visitas_status'); self._save(job)
         except Exception:
             job=self.get_job(jid) or job; job['status']='failed'; job['finished_at']=_now(); job['error']=traceback.format_exc(); job['progress']={**job.get('progress',{}),'message':'La generación terminó con un error.'}; self._save(job)
     def _recover(self):

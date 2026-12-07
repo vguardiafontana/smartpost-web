@@ -257,12 +257,16 @@ class MainWindow(QMainWindow):
 
     def _load_sellers_table(self):
         if not hasattr(self, "summary"): return
-        cfg=apply_desktop_sellers(load_config()); sellers=cfg.get("sellers",[]); self.summary.setRowCount(len(sellers)+1)
+        from app.reportes.filter_reports import desktop_options
+        cfg=apply_desktop_sellers(load_config()); sellers=cfg.get("sellers",[]); options=desktop_options(cfg)
+        extras=['VISITAS', 'SAMEDAY EN RUTA'] + [x['name'] for x in options.get('custom', [])]
+        self.summary.setRowCount(len(sellers)+len(extras))
         for r,s in enumerate(sellers):
             self.summary.setItem(r,0,QTableWidgetItem(str(s["seller"])))
             for c in (1,2,3): self.summary.setItem(r,c,QTableWidgetItem("—"))
-        vr=len(sellers); item=QTableWidgetItem("VISITAS"); item.setBackground(QBrush(QColor("#303244"))); self.summary.setItem(vr,0,item)
-        for c in (1,2,3): self.summary.setItem(vr,c,QTableWidgetItem("—"))
+        for vr,name in enumerate(extras, start=len(sellers)):
+            item=QTableWidgetItem(name); item.setBackground(QBrush(QColor("#303244"))); self.summary.setItem(vr,0,item)
+            for c in (1,2,3): self.summary.setItem(vr,c,QTableWidgetItem("—"))
 
     def _set_busy(self,busy:bool):
         for b in (self.run_btn,self.dry_btn,self.settings_btn,self.login_btn,self.sellers_btn): b.setEnabled(not busy)
@@ -292,13 +296,18 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self,"Microsoft Excel requerido","No se detectó Microsoft Excel de escritorio. SmartPost necesita Excel instalado para generar los reportes con la plantilla oficial."); return
         qd=self.date.date(); selected=datetime(qd.year(),qd.month(),qd.day())
         cfg=apply_desktop_sellers(load_config()); scheduled=report_seller_configs(cfg, selected)
-        if not scheduled:
+        from app.reportes.filter_reports import desktop_options, validate
+        try: options=validate(desktop_options(cfg), cfg, require_group=True)
+        except ValueError as exc:
+            QMessageBox.warning(self,'Revisá los reportes',str(exc)); return
+        active_filters=[x for x in options.get('custom',[]) if x.get('enabled',True)]
+        if not scheduled and not (options['visitas'] or options['sameday'] or active_filters):
             QMessageBox.warning(self,"Sin sellers","No hay sellers habilitados para la fecha seleccionada."); return
         missing=[s["seller"] for s in scheduled if not str(s.get("whatsapp_group","")).strip()]
         if missing:
             QMessageBox.warning(self,"Faltan grupos","Completá en Administrar sellers los grupos de WhatsApp de:\n\n"+"\n".join(missing)); return
         visits_cfg=cfg.get("visitas") or {}
-        if visits_cfg.get("enabled",True) and not str(visits_cfg.get("whatsapp_group","")).strip():
+        if (options['visitas'] or options['sameday']) and not str(visits_cfg.get("whatsapp_group","")).strip():
             QMessageBox.warning(self,"Falta grupo de Visitas","Completá en Configuración el grupo de WhatsApp para VISITAS."); return
         self._reset_stages(); self.logs.clear(); self._set_busy(True)
         self.statusBar().showMessage("Ejecutando prueba…" if dry_run else "Ejecutando…")
@@ -344,6 +353,14 @@ class MainWindow(QMainWindow):
         elif vstatus=="no_data":self._cell(vr,1,"Sin registros","warn");self._cell(vr,2,"—","warn");self._cell(vr,3,"No enviado","warn")
         elif vstatus=="disabled":self._cell(vr,1,"Deshabilitado","warn");self._cell(vr,2,"—","warn");self._cell(vr,3,"—","warn")
         elif vstatus=="error":self._cell(vr,1,"✗ Error","bad")
+        route=summary.get('en_ruta_sameday',{}) or {}; rr=row_by.get('SAMEDAY EN RUTA'); route_status=route.get('status')
+        if route_status=='generated': self._cell(rr,1,'✓ Descargado','ok'); self._cell(rr,2,'✓ XLSX','ok')
+        elif route_status=='no_data': self._cell(rr,1,'Sin registros','warn'); self._cell(rr,2,'—','warn')
+        elif route_status=='disabled': self._cell(rr,1,'Deshabilitado','warn'); self._cell(rr,2,'—','warn'); self._cell(rr,3,'—','warn')
+        for item in summary.get('reportes_filtros',[]) or []:
+            row=row_by.get(item.get('name')); status=item.get('status')
+            if status=='generated': self._cell(row,1,'✓ Descargado','ok'); self._cell(row,2,'✓ XLSX','ok')
+            elif status=='no_data': self._cell(row,1,'Sin registros','warn'); self._cell(row,2,'—','warn')
 
     def _cell(self,row,col,text,kind):
         if row is None:return

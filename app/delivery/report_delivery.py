@@ -8,7 +8,7 @@ from app.delivery.documents import enviar_documento
 from app.delivery.gateway import operacion
 
 
-async def send_reports(cfg, report_map, state, run, logger, visits_path=None, en_ruta_path=None):
+async def send_reports(cfg, report_map, state, run, logger, visits_path=None, en_ruta_path=None, filtered_reports=None):
     wa_cfg = cfg.get("whatsapp", {})
     settings = {"whatsapp": wa_cfg, "performance": {"whatsapp": wa_cfg.get("performance", {})}}
     performance = wa_cfg.get("performance", {})
@@ -26,6 +26,10 @@ async def send_reports(cfg, report_map, state, run, logger, visits_path=None, en
     visits_caption = str(visits.get("whatsapp_message") or "")
     trailing = [(name, path, visits_group, "visitas", visits_caption) for name, path in
                 (("VISITAS", visits_path), ("SAMEDAY EN RUTA", en_ruta_path)) if path is not None]
+    for report in filtered_reports or []:
+        if not str(report.get('group') or '').strip():
+            raise RuntimeError(f"Falta el grupo de WhatsApp para {report['name']}.")
+        trailing.append((report['name'], report['path'], report['group'], 'reportes:filtro:' + report['id'], ''))
     auto_send = bool(wa_cfg.get("auto_send", True)) and not run.dry_run
     screenshots = resolve_path(cfg, "logs") / "whatsapp_screens"
     between = max(0, int(performance.get("between_sends_ms", 350))) / 1000
@@ -81,5 +85,5 @@ async def send_reports(cfg, report_map, state, run, logger, visits_path=None, en
                 if auto_send and results[job[0]]["status"] == "sent" and wa.motor == "playwright":
                     await asyncio.sleep(max(0, int(performance.get("final_visitas_close_delay_ms", 5000))) / 1000)
 
-    order = [job[0] for job in jobs] + ["SAMEDAY EN RUTA", "VISITAS"]
+    order = [job[0] for job in jobs] + ["SAMEDAY EN RUTA", "VISITAS"] + [r['name'] for r in (filtered_reports or [])]
     return [results[name] for name in order if name in results]

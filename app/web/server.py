@@ -76,6 +76,12 @@ class SellerDeleteBody(BaseModel):
     seller: str
 
 
+class ReportFilterOptionsBody(BaseModel):
+    visitas: bool
+    sameday: bool
+    custom: list[dict[str, Any]] = Field(default_factory=list, max_length=30)
+
+
 class ReportGenerateBody(BaseModel):
     date: str = Field(min_length=10, max_length=10)
 
@@ -179,6 +185,21 @@ def create_app(
     async def healthz() -> dict[str, Any]:
         """Healthcheck público mínimo para Render/UptimeRobot; no expone secretos."""
         return {"ok": True, "storage": getattr(manager, "storage_backend", "custom")}
+
+    @app.get('/api/report-filters')
+    async def get_report_filters(smartpost_session: str | None = Cookie(default=None, alias=COOKIE_NAME)):
+        require_auth(smartpost_session)
+        from app.web.report_sellers import filter_options
+        return await asyncio.to_thread(filter_options)
+
+    @app.post('/api/report-filters')
+    async def set_report_filters(body: ReportFilterOptionsBody, smartpost_session: str | None = Cookie(default=None, alias=COOKIE_NAME)):
+        require_auth(smartpost_session)
+        from app.web.report_sellers import save_filter_options
+        try:
+            return await asyncio.to_thread(save_filter_options, body.model_dump())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
 
     @app.get("/api/session")
     async def session_status(smartpost_session: str | None = Cookie(default=None, alias=COOKIE_NAME)) -> dict[str, Any]:

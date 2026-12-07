@@ -33,6 +33,41 @@ def _storage(value=None):
     return json.loads(path.read_text(encoding='utf-8')) if path.exists() else None
 
 
+def _filter_storage(value=None):
+    url = os.environ.get('DATABASE_URL', '').strip()
+    if url:
+        import psycopg
+        with psycopg.connect(url, connect_timeout=10) as conn:
+            conn.execute('CREATE TABLE IF NOT EXISTS smartpost_report_filter_options (id INTEGER PRIMARY KEY, payload JSONB NOT NULL)')
+            if value is not None:
+                conn.execute('INSERT INTO smartpost_report_filter_options VALUES (1, %s::jsonb) ON CONFLICT (id) DO UPDATE SET payload=EXCLUDED.payload', (json.dumps(value, ensure_ascii=False),))
+            row = conn.execute('SELECT payload FROM smartpost_report_filter_options WHERE id=1').fetchone()
+            return row[0] if row else None
+    path = data_root() / 'web_report_filters.json'
+    if value is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f'{path.name}.{uuid4().hex}.tmp')
+        tmp.write_text(json.dumps(value, ensure_ascii=False), encoding='utf-8'); tmp.replace(path)
+    return json.loads(path.read_text(encoding='utf-8')) if path.exists() else None
+
+
+def filter_options(cfg=None):
+    from app.reportes.filter_reports import defaults, validate
+    with _lock:
+        cfg = cfg if cfg is not None else apply_report_sellers(load_config())
+        saved = _filter_storage()
+        return validate(saved if saved is not None else defaults(cfg), cfg)
+
+
+def save_filter_options(value):
+    from app.reportes.filter_reports import validate
+    with _lock:
+        cfg = apply_report_sellers(load_config())
+        validated = validate(value, cfg)
+        _filter_storage(validated)
+        return validated
+
+
 def _initial(cfg):
     from datetime import date
     saturday = {s['seller'] for s in report_seller_configs(cfg, date(2026, 10, 3), enabled_only=False)}
@@ -71,6 +106,9 @@ def update_seller(original, name, client, days):
         raise ValueError('Completá nombre, cliente y al menos un día válido.')
     with _lock:
         sellers = _read(load_config())
+        saved_filters = _filter_storage() or {}
+        if normalize_key(name) in {normalize_key(item.get('name', '')) for item in saved_filters.get('custom', [])}:
+            raise ValueError('Ese nombre ya pertenece a un reporte por filtro.')
         old = next((s for s in sellers if s['seller'] == original), None)
         if original is not None and old is None:
             raise KeyError(original)

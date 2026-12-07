@@ -1,5 +1,8 @@
 ## Actualización de SmartPost Desktop
 
+- En Administrar sellers podés activar VISITAS y SAMEDAY EN RUTA por separado y crear reportes globales por estados y servicio, con su grupo de WhatsApp.
+- La web permite configurar los mismos filtros y descargar los reportes generados. La configuración de la web y la de escritorio se guardan por separado.
+
 - Se mejora la comprobación de remitos antes de crear etiquetas, con una segunda búsqueda cuando la grilla de Epresis no trae todos los datos.
 - Si una guía se creó pero falla la imagen, se conserva su enlace para abrir la etiqueta; los lotes interrumpidos informan las guías ya creadas.
 - La web incorpora creación de etiquetas, descarga de PNG y enlaces individuales y conjuntos. La creación real en Epresis debe comprobarse con una operación controlada.

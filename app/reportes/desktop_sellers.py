@@ -46,6 +46,8 @@ def update_seller(original, name, client, days, group, enabled=True):
     if not name or not client or not days or any(type(d) is not int or d not in range(7) for d in days):
         raise ValueError('Completá nombre, cliente y al menos un día válido.')
     cfg = load_config()
+    if normalize_key(name) in {normalize_key(item.get('name', '')) for item in ((cfg.get('reportes_por_filtro') or {}).get('custom') or [])}:
+        raise ValueError('Ese nombre ya pertenece a un reporte por filtro.')
     records = list(_records(cfg))
     record = next((r for r in records if r[0]['seller'] == original), None)
     if original is not None and record is None:
