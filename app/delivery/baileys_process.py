@@ -37,6 +37,8 @@ class Bridge:
         self._events = {}
         self._lock = threading.Lock()
         self._write_lock = threading.Lock()
+        self._close_lock = threading.Lock()
+        self._closed = False
         self.session_dir = Path(session_dir).resolve()
         self.fake = fake
         from app.delivery.gateway import file_lock
@@ -131,21 +133,30 @@ class Bridge:
         }, timeout=15)
 
     def close(self):
-        try:
-            if self.process.poll() is None:
+        with self._close_lock:
+            if self._closed:
+                return
+            self._closed = True
+            def close_pipe(pipe):
                 try:
-                    _, future = self._request("shutdown", {})
-                    future.result(timeout=3)
-                except (RuntimeError, TimeoutError, OSError):
+                    pipe.close()
+                except (OSError, ValueError):
                     pass
-                self.process.stdin.close()
-                try:
-                    self.process.wait(timeout=2)
-                except subprocess.TimeoutExpired:
-                    self.process.kill()
-                    self.process.wait()
-            self._reader.join(timeout=1)
-        finally:
-            self.process.stdin.close()
-            self.process.stdout.close()
-            self._lease.__exit__(None, None, None)
+            try:
+                if self.process.poll() is None:
+                    try:
+                        _, future = self._request("shutdown", {})
+                        future.result(timeout=3)
+                    except (RuntimeError, TimeoutError, OSError):
+                        pass
+                    close_pipe(self.process.stdin)
+                    try:
+                        self.process.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        self.process.kill()
+                        self.process.wait()
+                self._reader.join(timeout=1)
+            finally:
+                close_pipe(self.process.stdin)
+                close_pipe(self.process.stdout)
+                self._lease.__exit__(None, None, None)

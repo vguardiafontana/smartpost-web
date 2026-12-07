@@ -86,6 +86,37 @@ def test_closed_bridge_never_retries_send(monkeypatch):
     assert broken.call.await_count == 1
 
 
+def test_text_retries_only_when_bridge_confirms_not_dispatched():
+    from app.delivery.baileys_engine import BaileysEngine
+    from app.delivery.types import DestinoResuelto, Resultado
+    engine = BaileysEngine({})
+    destination = DestinoResuelto('telefono', 'old', '+5491123456789', 'cuenta', 'baileys')
+    replacement = DestinoResuelto('telefono', 'new', '+5491123456789', 'cuenta', 'baileys')
+    engine._send = AsyncMock(side_effect=[Resultado('not_sent', 'id', codigo='DESTINATION_EXPIRED', reintentable=True), Resultado('sent', 'id')])
+    engine.resolver_destino = AsyncMock(return_value=replacement)
+    marked = []
+    result = asyncio.run(engine.enviar_texto(destination, 'prueba', id_envio='id', antes_de_enviar=lambda: marked.append(True)))
+    assert result.estado == 'sent' and engine._send.await_count == 2 and marked == [True]
+    assert engine._send.await_args.args[1]['id_opaco'] == 'new'
+    engine._send = AsyncMock(return_value=Resultado('unconfirmed', 'id'))
+    engine.resolver_destino.reset_mock()
+    result = asyncio.run(engine.enviar_texto(destination, 'prueba', id_envio='id', antes_de_enviar=lambda: None))
+    assert result.estado == 'unconfirmed' and engine._send.await_count == 1
+    engine.resolver_destino.assert_not_awaited()
+
+
+def test_blocked_engine_is_recovered_without_relinking(monkeypatch):
+    from app.delivery import baileys_engine as module
+    from app.delivery.types import EstadoSesion
+    engine = module.BaileysEngine({})
+    engine.estado = AsyncMock(side_effect=[EstadoSesion('baileys', 'bloqueado', codigo='ENGINE_ERROR'),
+                                           EstadoSesion('baileys', 'vinculado', cuenta='cuenta')])
+    closed = []
+    monkeypatch.setattr(module, 'cerrar_puente', lambda: closed.append(True))
+    assert asyncio.run(engine._ready()).estado == 'vinculado'
+    assert closed == [True]
+
+
 @pytest.mark.parametrize('pilot', ['0', '1'])
 def test_report_and_denuncia_preserve_group_order_caption_and_bytes(tmp_path, monkeypatch, pilot):
     from app.delivery import report_delivery

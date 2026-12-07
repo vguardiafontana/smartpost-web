@@ -42,3 +42,52 @@ def test_offline_flag_rejects_live_mode(tmp_path, monkeypatch):
         assert not (tmp_path / "auth").exists()
 
     asyncio.run(workflow())
+
+
+def test_consecutive_sends_from_separate_workers_keep_the_same_session(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from unittest.mock import AsyncMock
+    import uuid
+    from app.core.state import StateDB
+    from app.delivery.baileys_engine import BaileysEngine, cerrar_puente
+    from app.delivery import gateway
+    from app.mensajes_choferes.service import send_batch
+
+    monkeypatch.setenv('SMARTPOST_DATA_DIR', str(tmp_path))
+    monkeypatch.setenv('SMARTPOST_WA_TEST_ONLY', '1')
+    monkeypatch.setattr(gateway, 'esperar_turno', AsyncMock())
+    cfg = {'paths': {'whatsapp_baileys_profile': str(tmp_path / 'profile')}, 'whatsapp': {'engine': 'baileys'}}
+    cerrar_puente()
+    try:
+        engine = BaileysEngine(cfg, executable=NODE.resolve())
+        assert asyncio.run(engine.vincular()).estado == 'vinculado'
+        def worker():
+            state = StateDB(tmp_path / 'state.sqlite')
+            events = []
+            try:
+                draft = {'id': uuid.uuid4().hex, 'chofer': 'Prueba', 'telefono': '+5491123456789',
+                         'guias': [], 'texto': 'Mensaje simulado', 'filas': []}
+                asyncio.run(send_batch(cfg, [draft], 'cuenta', state, lambda _, result: events.append(result['status'])))
+                return events
+            finally:
+                state.close()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            assert pool.submit(worker).result() == ['sent']
+            assert pool.submit(worker).result() == ['sent']
+            assert pool.submit(worker).result() == ['sent']
+    finally:
+        cerrar_puente()
+
+
+def test_bridge_releases_session_lock_even_if_closed_pipe_fails():
+    import threading
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    broken = SimpleNamespace(close=Mock(side_effect=BrokenPipeError('conexión cerrada')))
+    bridge = Bridge.__new__(Bridge)
+    bridge._close_lock = threading.Lock(); bridge._closed = False
+    bridge.process = SimpleNamespace(poll=lambda: 0, stdin=broken, stdout=broken)
+    bridge._reader = SimpleNamespace(join=Mock())
+    bridge._lease = SimpleNamespace(__exit__=Mock())
+    bridge.close(); bridge.close()
+    bridge._lease.__exit__.assert_called_once_with(None, None, None)

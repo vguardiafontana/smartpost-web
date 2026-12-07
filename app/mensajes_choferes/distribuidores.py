@@ -7,7 +7,8 @@ from playwright.async_api import async_playwright
 from app.core.config import epresis_settings, resolve_path
 from app.descarga.auth import ensure_authenticated, extract_csrf_token
 from app.busqueda_guias.service import (_extract_distributor_rows, _extract_distributor_phone, _first,
-                                         _download_distributor_excel_index)
+                                         _download_distributor_excel_index, _related_distributor_rows)
+from app.busqueda_guias.distributor_profiles import related_phones
 from app.mensajes_choferes.telefonos import opciones_telefono
 
 
@@ -59,7 +60,7 @@ async def buscar_distribuidores(cfg, consulta):
                         seen.add(key)
                         results.append({'name': name or 'Distribuidor', 'dni': dni, 'phone': phone,
                             'phone_options': opciones_telefono(row.get('telefono'), row.get('celular'), 'grilla de Epresis', phone)})
-            if api_error or any(not item['phone'] and item['dni'] for item in results):
+            if api_error or any(not item['phone'] for item in results):
                 directory = await _download_distributor_excel_index(page, context, settings, logger)
                 if api_error:
                     if not directory:
@@ -80,6 +81,17 @@ async def buscar_distribuidores(cfg, consulta):
                     if not item['phone'] and match and not match.get('ambiguous'):
                         item['phone'] = match.get('phone', '')
                         item['phone_options'] = opciones_telefono(match.get('telefono'), match.get('celular'), 'padrón de Epresis', item['phone'])
+                for item in results:
+                    if item['phone']:
+                        continue
+                    dni = re.sub(r'\D', '', item['dni'])
+                    candidates = related_phones(dni, item['name'], [*results, *getattr(directory, 'records', [])])
+                    if not candidates and not api_error:
+                        other = await _related_distributor_rows(context, settings, csrf, dni, item['name'], logger)
+                        candidates = related_phones(dni, item['name'], other)
+                    if candidates:
+                        item['phone_options'] = [{'numero': value['numero'], 'origen': value['origen']} for value in candidates]
+                        item['phone'] = candidates[0]['numero'] if len(candidates) == 1 else ''
             return results
         finally:
             await context.close()

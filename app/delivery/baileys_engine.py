@@ -106,7 +106,7 @@ class BaileysEngine:
             try:
                 return await (await self._client()).call(name, params, timeout)
             except BridgeError as exc:
-                if attempt == 0 and safe_to_retry and exc.code == "BRIDGE_CLOSED":
+                if attempt == 0 and safe_to_retry and exc.code in {"BRIDGE_CLOSED", "ENGINE_ERROR"}:
                     cerrar_puente()
                     continue
                 raise WhatsAppError(exc.code, retryable=exc.retryable) from None
@@ -121,9 +121,12 @@ class BaileysEngine:
             state = await self.estado()
             if state.estado == "vinculado":
                 return state
-            if state.codigo == "RECONNECT_FAILED" and not restarted:
+            if state.codigo in {"RECONNECT_FAILED", "ENGINE_ERROR"} and not restarted:
                 restarted = True
-                await self._call("session.reconnect")
+                if state.codigo == "ENGINE_ERROR":
+                    cerrar_puente()
+                else:
+                    await self._call("session.reconnect")
                 continue
             if state.estado not in {"conectando", "reconectando"}:
                 raise WhatsAppError(state.codigo or "UNLINKED")
@@ -207,8 +210,20 @@ class BaileysEngine:
 
     async def enviar_texto(self, destino, texto, *, id_envio, antes_de_enviar):
         antes_de_enviar()
-        return await self._send("text.send", {"id_opaco": destino.id_opaco, "texto": texto,
-                                             "id_envio": id_envio}, id_envio)
+        args = {"id_opaco": destino.id_opaco, "texto": texto, "id_envio": id_envio}
+        result = await self._send("text.send", args, id_envio)
+        # Sólo volver a intentar cuando el puente confirmó que no despachó el
+        # mensaje. Un resultado incierto nunca se repite automáticamente.
+        if result.estado == 'not_sent' and result.reintentable and destino.tipo == 'telefono':
+            from app.delivery.types import Destino
+            try:
+                resolved = await self.resolver_destino(Destino('telefono', destino.etiqueta))
+                if resolved.cuenta != destino.cuenta:
+                    return Resultado('not_sent', id_envio, codigo='DESTINATION_EXPIRED', detalle=detalle('DESTINATION_EXPIRED'))
+                return await self._send('text.send', {**args, 'id_opaco': resolved.id_opaco}, id_envio)
+            except (WhatsAppError, ValueError) as exc:
+                return Resultado('not_sent', id_envio, detalle=str(exc))
+        return result
 
     async def enviar_archivo(self, destino, ruta, *, nombre, mime, texto, id_envio, antes_de_enviar):
         antes_de_enviar()
