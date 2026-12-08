@@ -37,3 +37,34 @@ test('el recibo de un integrante confirma el envío del grupo correcto', async (
     assert.equal(result.estado, 'sent');
     assert.equal(ev.listenerCount('message-receipt.update'), 0);
 });
+
+test('el ACK positivo del servidor confirma un adjunto aunque Baileys no emita messages.update', async () => {
+  const ev = new EventEmitter(), ws = new EventEmitter();
+  const socket = {
+    user: { id: '55@s.whatsapp.net' }, ev, ws,
+    async sendMessage(jid, content, { messageId }) {
+      ws.emit('CB:ack,class:message', { attrs: { id: messageId, from: 'otro@g.us' } });
+      ws.emit('CB:ack,class:message', { attrs: { id: messageId, from: jid } });
+      return { key: { id: messageId }, message: content };
+    },
+  };
+  const result = await send(socket, 'file.send', {
+    id_envio: 'test', texto: 'prueba', ruta: import.meta.filename, nombre: 'reporte.xlsx',
+    mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  }, { jid: '11@g.us' }, () => {}, new Map(), 20);
+  assert.equal(result.estado, 'sent');
+  assert.equal(ws.listenerCount('CB:ack,class:message'), 0);
+});
+
+test('un envío colgado vence sin confirmarse ni dejar listeners activos', async () => {
+  const ev = new EventEmitter(), ws = new EventEmitter();
+  const socket = {
+    user: { id: '55@s.whatsapp.net' }, ev, ws,
+    sendMessage: () => new Promise(() => {}),
+  };
+  const result = await send(socket, 'text.send', { id_envio: 'test', texto: 'prueba' },
+    { jid: '11@g.us' }, () => {}, new Map(), 20, { submitTimeout: 10 });
+  assert.equal(result.estado, 'unconfirmed');
+  assert.equal(result.codigo, 'SUBMIT_TIMEOUT');
+  assert.equal(ws.listenerCount('CB:ack,class:message'), 0);
+});

@@ -13,11 +13,13 @@ for (const level of ['trace', 'debug', 'info', 'warn', 'error', 'fatal']) silent
 silent.child = () => silent;
 
 export function createEngine(folder, event, { socketFactory = makeWASocket, authFactory = openAuth,
-  retryDelays = delays, version } = {}) {
+  retryDelays = delays, version, refreshVersion } = {}) {
   let auth = authFactory(folder);
   let socket, generation = 0, retry, attempt, reconnects = 0, restartUsed = false;
   let state = { motor: 'baileys', estado: 'sin_vincular', cuenta: null, codigo: null };
   let closed = false;
+  let versionRefreshed = false;
+  let qrSequence = 0;
   const destinations = new Map();
   const messages = new Map();
   let groupCache, groupCacheUntil = 0, groupFetch;
@@ -39,23 +41,31 @@ export function createEngine(folder, event, { socketFactory = makeWASocket, auth
     invalidateGroups();
     const old = socket;
     socket = undefined;
-    if (old) await old.end(undefined);
+    if (old) {
+      try { await old.end(undefined); }
+      catch { /* El socket ya se separó de la sesión activa. */ }
+    }
   }
 
   function start() {
     if (closed) throw new ProtocolError('BRIDGE_CLOSED');
     const current = ++generation;
     status('conectando');
-    const client = socketFactory({
-      auth: auth.state, logger: silent, connectTimeoutMs: 25000, defaultQueryTimeoutMs: 25000,
-      ...(version ? { version } : {}),
-      syncFullHistory: false, shouldSyncHistoryMessage: () => false,
-      cachedGroupMetadata: async jid => groupCacheUntil > Date.now() ? groupCache?.[jid] : undefined,
-      getMessage: async key => {
-        const item = messages.get(key.id);
-        return item?.destinations.has(jidNormalizedUser(key.remoteJid)) ? item.message : undefined;
-      },
-    });
+    let client;
+    try {
+      client = socketFactory({
+        auth: auth.state, logger: silent, connectTimeoutMs: 25000, defaultQueryTimeoutMs: 25000,
+        ...(version ? { version } : {}),
+        syncFullHistory: false, shouldSyncHistoryMessage: () => false,
+        cachedGroupMetadata: async jid => groupCacheUntil > Date.now() ? groupCache?.[jid] : undefined,
+        getMessage: async key => {
+          const item = messages.get(key.id);
+          return item?.destinations.has(jidNormalizedUser(key.remoteJid)) ? item.message : undefined;
+        },
+      });
+    } catch {
+      return status('bloqueado', 'ENGINE_ERROR');
+    }
     socket = client;
     client.ev.on('groups.update', invalidateGroups);
     client.ev.on('group-participants.update', invalidateGroups);
@@ -80,7 +90,10 @@ export function createEngine(folder, event, { socketFactory = makeWASocket, auth
 
   async function handleUpdate(update, current, client) {
     if (current !== generation || closed) return;
-    if (update.qr) {
+    if (update.isNewLogin) {
+      ++qrSequence;
+      status('conectando');
+    } else if (update.qr) {
       if (!attempt) {
         status('sin_vincular', 'UNLINKED');
         await stop();
@@ -88,16 +101,23 @@ export function createEngine(folder, event, { socketFactory = makeWASocket, auth
       }
       status('esperando_qr');
       const active = attempt;
+      const sequence = ++qrSequence;
       const png = await QRCode.toBuffer(update.qr, { width: 280, margin: 3 });
-      if (generation === current && attempt === active && state.estado === 'esperando_qr') {
+      if (generation === current && attempt === active && qrSequence === sequence && state.estado === 'esperando_qr') {
         event('session.qr', { attempt_id: active, png_b64: png.toString('base64') });
       }
     }
     if (current !== generation || closed) return;
     if (update.connection === 'open') {
-      auth.save();
+      try { auth.save(); }
+      catch {
+        status('bloqueado', 'AUTH_STORAGE');
+        await stop();
+        return;
+      }
       reconnects = 0;
       restartUsed = false;
+      versionRefreshed = false;
       const account = jidNormalizedUser(client.user?.id);
       if (!paired() || !account) {
         status('sin_vincular', 'UNLINKED');
@@ -113,7 +133,18 @@ export function createEngine(folder, event, { socketFactory = makeWASocket, auth
     const stoppedGeneration = generation + 1;
     await stop();
     if (closed || generation !== stoppedGeneration) return;
-    if (code === Reason.restartRequired && !restartUsed) {
+    if (code === 405 && refreshVersion && !versionRefreshed) {
+      versionRefreshed = true;
+      status('reconectando', 'RECONNECTING');
+      const latest = await refreshVersion().catch(() => undefined);
+      if (closed || generation !== stoppedGeneration) return;
+      if (latest) {
+        version = latest;
+        start();
+      } else {
+        status('bloqueado', 'VERSION_UNSUPPORTED');
+      }
+    } else if (code === Reason.restartRequired && !restartUsed) {
       restartUsed = true;
       start();
     } else if (transient.has(code) && reconnects < retryDelays.length) {
@@ -151,7 +182,9 @@ export function createEngine(folder, event, { socketFactory = makeWASocket, auth
       groupCacheUntil = Date.now() + 60000;
       return groups;
     } catch (error) {
-      if (current !== generation) throw new ProtocolError('RECONNECTING', 'pre_dispatch', true);
+      if (current !== generation || transient.has(error?.output?.statusCode)) {
+        throw new ProtocolError('RECONNECTING', 'pre_dispatch', true);
+      }
       throw error;
     } finally {
       if (groupFetch === pending) groupFetch = undefined;
@@ -165,6 +198,10 @@ export function createEngine(folder, event, { socketFactory = makeWASocket, auth
       if (state.estado === 'vinculado') return state;
       if (attempt && attempt !== id) throw new ProtocolError('BUSY');
       if (['RESTRICTED', 'AUTH_STORAGE'].includes(state.codigo)) throw new ProtocolError(state.codigo);
+      if (paired() && ['conectando', 'reconectando'].includes(state.estado)) {
+        attempt = id;
+        return state;
+      }
       await stop();
       if (state.codigo === 'UNLINKED' && paired()) {
         auth.close();
@@ -174,6 +211,7 @@ export function createEngine(folder, event, { socketFactory = makeWASocket, auth
       attempt = id;
       reconnects = 0;
       restartUsed = false;
+      versionRefreshed = false;
       return start();
     },
     async cancel(id) {
@@ -188,6 +226,7 @@ export function createEngine(folder, event, { socketFactory = makeWASocket, auth
       if (state.codigo === 'UNLINKED' || !paired()) throw new ProtocolError('UNLINKED');
       await stop();
       reconnects = 0;
+      versionRefreshed = false;
       return start();
     },
     groups: () => { const client = requireOnline(); return listGroups(client, force => fetchGroups(client, force)); },
@@ -197,7 +236,9 @@ export function createEngine(folder, event, { socketFactory = makeWASocket, auth
       let resolved;
       try { resolved = await resolveDestination(client, destination, force => fetchGroups(client, force)); }
       catch (error) {
-        if (current !== generation) throw new ProtocolError('RECONNECTING', 'pre_dispatch', true);
+        if (current !== generation || transient.has(error?.output?.statusCode)) {
+          throw new ProtocolError('RECONNECTING', 'pre_dispatch', true);
+        }
         throw error;
       }
       if (current !== generation) throw new ProtocolError('RECONNECTING', 'pre_dispatch', true);
@@ -210,7 +251,16 @@ export function createEngine(folder, event, { socketFactory = makeWASocket, auth
       const client = requireOnline();
       const dest = destinations.get(args.id_opaco);
       if (!dest) throw new ProtocolError('DESTINATION_EXPIRED', 'pre_dispatch', true);
-      return send(client, method, args, dest, event, messages);
+      const result = await send(client, method, args, dest, event, messages, undefined, {
+        beforeDispatch: () => {
+          if (requireOnline() !== client) throw new ProtocolError('DESTINATION_EXPIRED', 'pre_dispatch', true);
+        },
+      });
+      if (result.codigo === 'SUBMIT_TIMEOUT' && socket === client) {
+        await stop();
+        if (!closed) start();
+      }
+      return result;
     },
     async close() {
       closed = true;

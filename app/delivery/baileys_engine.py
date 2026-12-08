@@ -16,7 +16,7 @@ TEXT = {
     "UNLINKED": "Vinculá WhatsApp para seguir.",
     "RECONNECTING": "Se perdió la conexión. SmartPost está intentando recuperarla.",
     "RECONNECT_FAILED": "No pude reconectar. Revisá internet y tocá Vincular WhatsApp.",
-    "VERSION_UNSUPPORTED": "WhatsApp rechazó la versión de conexión. Revisá internet, cerrá SmartPost y volvé a abrirlo antes de vincular.",
+    "VERSION_UNSUPPORTED": "WhatsApp rechazó la versión de conexión. Revisá internet y volvé a tocar Vincular WhatsApp.",
     "REPLACED": "La sesión se abrió en otra instancia. Cerrala y volvé a vincular si sigue desconectada.",
     "RESTRICTED": "WhatsApp restringió la sesión. Revisá la cuenta desde el teléfono.",
     "CONTACT_NOT_FOUND": "WhatsApp no encontró ese número. Revisalo y volvé a intentar.",
@@ -28,14 +28,16 @@ TEXT = {
     "ACK_TIMEOUT": "WhatsApp no confirmó el envío a tiempo. Revisá el chat antes de volver a enviar.",
     "CONNECTION_CLOSED": "WhatsApp se desconectó durante el envío. Revisá el chat antes de volver a enviar.",
     "SEND_ERROR": "WhatsApp informó un error durante el envío. Revisá el chat antes de volver a enviar.",
-    "ENGINE_ERROR": "WhatsApp no pudo completar la operación. Cerrá SmartPost, volvé a abrirlo e intentá de nuevo. (Código: ENGINE_ERROR)",
-    "BRIDGE_CLOSED": "Se cerró la conexión con WhatsApp. Cerrá SmartPost y volvé a abrirlo. (Código: BRIDGE_CLOSED)",
+    "ENGINE_ERROR": "WhatsApp no pudo iniciar la operación. Volvé a intentar desde SmartPost. (Código: ENGINE_ERROR)",
+    "BRIDGE_CLOSED": "Se interrumpió la conexión con WhatsApp. Volvé a intentar desde SmartPost. (Código: BRIDGE_CLOSED)",
     "BRIDGE_TIMEOUT": "WhatsApp tardó demasiado en responder. Revisá la conexión y volvé a intentar. (Código: BRIDGE_TIMEOUT)",
     "ARCHIVE_WEB_REQUIRED": "Para archivar o desarchivar, SmartPost necesita abrir WhatsApp Web. ¿Querés continuar?",
     "AUTH_STORAGE": "No pude guardar la sesión de WhatsApp. Revisá los permisos de la carpeta de SmartPost.",
     "FILE_INVALID": "El archivo está vacío, no se puede leer o supera los 50 MB.",
     "DESTINATION_EXPIRED": "La sesión cambió. Volvé a revisar el destinatario.",
     "LINK_TIMEOUT": "El QR venció. Tocá Vincular WhatsApp para volver a intentar.",
+    "QR_UNAVAILABLE": "WhatsApp no llegó a mostrar el QR. Revisá la conexión de esta PC y volvé a tocar Vincular WhatsApp.",
+    "SUBMIT_TIMEOUT": "WhatsApp tardó demasiado en procesar el envío. Revisá el chat antes de volver a enviar.",
     "WRONG_NODE": "La versión de Node o Baileys no coincide con la del instalador.",
     "PILOT_ONLY": "En el piloto sólo podés hacer envíos desde Probar WhatsApp.",
 }
@@ -91,7 +93,7 @@ class BaileysEngine:
         if fresh:
             try:
                 hello = await client.hello()
-                if hello != {"protocol": 1, "node_version": "26.13.1", "baileys_version": "7.0.0-rc14"}:
+                if hello != {"protocol": 1, "node_version": "26.13.1", "baileys_version": "7.0.0"}:
                     raise BridgeError("WRONG_NODE")
             except BaseException:
                 cerrar_puente()
@@ -106,10 +108,11 @@ class BaileysEngine:
             try:
                 return await (await self._client()).call(name, params, timeout)
             except BridgeError as exc:
-                if attempt == 0 and safe_to_retry and exc.code in {"BRIDGE_CLOSED", "ENGINE_ERROR"}:
+                recoverable = exc.code in {"BRIDGE_CLOSED", "BRIDGE_TIMEOUT", "ENGINE_ERROR"}
+                if attempt == 0 and safe_to_retry and recoverable:
                     cerrar_puente()
                     continue
-                raise WhatsAppError(exc.code, retryable=exc.retryable) from None
+                raise WhatsAppError(exc.code, retryable=exc.retryable or (safe_to_retry and recoverable)) from None
 
     async def estado(self):
         return EstadoSesion(**await self._call("session.status"))
@@ -136,10 +139,13 @@ class BaileysEngine:
     async def vincular(self, *, on_qr=None, on_estado=None, cancel=None, timeout_s=300):
         attempt = uuid.uuid4().hex
         client = None
+        saw_qr = False
         try:
             client = await self._client()
             state = EstadoSesion(**await client.call("session.link", {"attempt_id": attempt}))
-            deadline = asyncio.get_running_loop().time() + timeout_s
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + timeout_s
+            first_qr_deadline = loop.time() + min(95, timeout_s)
             while True:
                 if cancel is not None and cancel.is_set():
                     return EstadoSesion(self.name, "sin_vincular")
@@ -147,14 +153,17 @@ class BaileysEngine:
                     return state
                 if state.estado in {"bloqueado", "sin_vincular"}:
                     raise WhatsAppError(state.codigo or "UNLINKED")
-                if asyncio.get_running_loop().time() >= deadline:
+                if not saw_qr and loop.time() >= first_qr_deadline:
+                    raise WhatsAppError("QR_UNAVAILABLE")
+                if loop.time() >= deadline:
                     raise WhatsAppError("LINK_TIMEOUT")
-                event = client.take_event("session.status", attempt)
+                event, qr = client.take_link_events(attempt)
                 if event is not None and on_estado:
                     on_estado(event["estado"])
-                qr = client.take_event("session.qr", attempt)
-                if qr and on_qr:
-                    on_qr(b64decode(qr["png_b64"], validate=True))
+                if qr:
+                    saw_qr = True
+                    if on_qr:
+                        on_qr(b64decode(qr["png_b64"], validate=True))
                 await asyncio.sleep(0.25)
                 state = EstadoSesion(**await client.call("session.status", timeout=5))
         except BridgeError as exc:
@@ -165,8 +174,7 @@ class BaileysEngine:
                     await client.call("session.cancel", {"attempt_id": attempt}, timeout=5)
                 except BridgeError:
                     cerrar_puente()
-                client.take_event("session.qr", attempt)
-                client.take_event("session.status", attempt)
+                client.take_link_events(attempt)
 
     async def listar_grupos(self):
         await self._ready()
@@ -195,11 +203,18 @@ class BaileysEngine:
 
     async def _send(self, method, args, id_envio):
         try:
-            raw = await (await self._client()).call(method, args, timeout=150)
+            client = await self._client()
+        except (BridgeError, WhatsAppError) as exc:
+            return Resultado("not_sent", id_envio, codigo=exc.code, detalle=detalle(exc.code),
+                             reintentable=exc.retryable or exc.code in {"BRIDGE_CLOSED", "BRIDGE_TIMEOUT", "ENGINE_ERROR"})
+        try:
+            raw = await client.call(method, args, timeout=105)
         except BridgeError as exc:
             if exc.stage == "pre_dispatch":
                 return Resultado("not_sent", id_envio, codigo=exc.code, detalle=detalle(exc.code),
                                  reintentable=exc.retryable)
+            if exc.code in {"BRIDGE_TIMEOUT", "BRIDGE_CLOSED", "ENGINE_ERROR"}:
+                cerrar_puente()
             return Resultado("unconfirmed", id_envio, codigo="SEND_UNCONFIRMED",
                              detalle=detalle("SEND_UNCONFIRMED"))
         status = raw["estado"]

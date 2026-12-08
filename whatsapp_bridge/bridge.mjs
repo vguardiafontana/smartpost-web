@@ -1,4 +1,5 @@
 import { isAbsolute } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { lines, ProtocolError, request, write } from './protocol.mjs';
 
 let engine;
@@ -7,6 +8,14 @@ let activeSend = false;
 const handlers = new Set();
 const event = (name, data) => write({ event: name, data });
 const session = estado => ({ motor: 'baileys', estado, cuenta: null, codigo: null });
+const pinnedVersion = JSON.parse(readFileSync(new URL('./package.json', import.meta.url))).dependencies.baileys;
+
+async function currentWebVersion() {
+  const { fetchLatestWaWebVersion } = await import('baileys');
+  const latest = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(6000) });
+  if (latest.isLatest && Array.isArray(latest.version) && latest.version.length === 3 &&
+      latest.version.every(Number.isSafeInteger)) return latest.version;
+}
 
 function fakeEngine() {
   let state = session('sin_vincular');
@@ -44,21 +53,24 @@ async function dispatch({ method, params }) {
         (process.env.SMARTPOST_WA_TEST_ONLY === '1' && params.mode !== 'fake')) {
       throw new ProtocolError('BAD_REQUEST');
     }
+    let installed;
+    let createEngine;
+    try {
+      installed = JSON.parse(readFileSync(new URL('./node_modules/baileys/package.json', import.meta.url))).version;
+      if (installed !== pinnedVersion) throw new ProtocolError('WRONG_NODE');
+      // Incluso el modo de prueba verifica que se pueda cargar el motor distribuido.
+      ({ createEngine } = await import('./socket.mjs'));
+    } catch (error) {
+      if (error instanceof ProtocolError) throw error;
+      throw new ProtocolError('ENGINE_MISSING');
+    }
     if (params.mode === 'fake') {
       engine = fakeEngine();
     } else {
-      // La versión incluida en Baileys puede quedar vieja y WhatsApp devuelve 405.
-      // Consultamos el dato oficial antes de iniciar, sin registrar la sesión ni el QR.
-      const { fetchLatestWaWebVersion } = await import('baileys');
-      let version;
-      try {
-        const latest = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(6000) });
-        if (latest.isLatest && Array.isArray(latest.version) && latest.version.length === 3 &&
-            latest.version.every(Number.isSafeInteger)) version = latest.version;
-      } catch { /* Baileys usará su versión incorporada si falla la consulta. */ }
-      engine = (await import('./socket.mjs')).createEngine(params.session_dir, event, { version });
+      const version = await currentWebVersion();
+      engine = createEngine(params.session_dir, event, { version, refreshVersion: currentWebVersion });
     }
-    return { protocol: 1, node_version: process.versions.node, baileys_version: '7.0.0-rc14' };
+    return { protocol: 1, node_version: process.versions.node, baileys_version: installed };
   }
   if (!engine) throw new ProtocolError('BAD_REQUEST');
   switch (method) {

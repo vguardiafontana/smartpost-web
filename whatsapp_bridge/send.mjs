@@ -8,7 +8,8 @@ const mimeTypes = new Set([
   'application/vnd.ms-excel', 'image/png', 'image/jpeg',
 ]);
 
-export async function send(socket, method, args, destination, event, messages, timeout = 30000) {
+export async function send(socket, method, args, destination, event, messages, timeout = 30000,
+  { beforeDispatch = () => {}, submitTimeout = 60000 } = {}) {
   let content;
   if (method === 'text.send') {
     if (!args.texto.trim()) throw new ProtocolError('BAD_REQUEST');
@@ -22,6 +23,7 @@ export async function send(socket, method, args, destination, event, messages, t
     content = { document: { url: args.ruta }, fileName: args.nombre, mimetype: args.mime };
     if (args.texto) content.caption = args.texto;
   }
+  beforeDispatch();
   const id = generateMessageIDV2(socket.user.id);
   const destinations = new Set([destination.jid, destination.alias].filter(Boolean).map(jidNormalizedUser));
   let resolveAck;
@@ -43,14 +45,29 @@ export async function send(socket, method, args, destination, event, messages, t
     }
   };
   const closed = ({ connection }) => { if (connection === 'close') resolveAck('CONNECTION_CLOSED'); };
+  // Baileys procesa internamente los ACK de error, pero no siempre publica
+  // messages.update al recibir el ACK positivo del servidor.
+  const serverAck = ({ attrs }) => {
+    if (attrs?.id !== id || !destinations.has(jidNormalizedUser(attrs.from))) return;
+    resolveAck(attrs.error ? 'SEND_ERROR' : 'sent');
+  };
   socket.ev.on('messages.update', receive);
   socket.ev.on('message-receipt.update', receipt);
   socket.ev.on('connection.update', closed);
+  socket.ws?.on('CB:ack,class:message', serverAck);
   let timer;
   try {
     event('send.dispatched', { id_envio: args.id_envio, reference: id });
-    const submitted = await socket.sendMessage(destination.jid, content, { messageId: id });
-    if (submitted?.key.id !== id) throw new Error('MESSAGE_ID_MISMATCH');
+    const expired = Symbol('submit timeout');
+    const submitted = await Promise.race([
+      socket.sendMessage(destination.jid, content, { messageId: id }),
+      new Promise(resolve => { timer = setTimeout(() => resolve(expired), submitTimeout); }),
+    ]);
+    clearTimeout(timer);
+    if (submitted === expired) {
+      return { estado: 'unconfirmed', id_envio: args.id_envio, referencia: id, codigo: 'SUBMIT_TIMEOUT' };
+    }
+    if (submitted?.key?.id !== id) throw new Error('MESSAGE_ID_MISMATCH');
     if (submitted.message) {
       messages.set(id, { destinations, message: submitted.message });
       if (messages.size > 100) messages.delete(messages.keys().next().value);
@@ -67,5 +84,6 @@ export async function send(socket, method, args, destination, event, messages, t
     socket.ev.off('messages.update', receive);
     socket.ev.off('message-receipt.update', receipt);
     socket.ev.off('connection.update', closed);
+    socket.ws?.off('CB:ack,class:message', serverAck);
   }
 }

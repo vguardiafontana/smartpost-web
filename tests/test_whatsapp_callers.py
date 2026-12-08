@@ -86,6 +86,39 @@ def test_closed_bridge_never_retries_send(monkeypatch):
     assert broken.call.await_count == 1
 
 
+@pytest.mark.parametrize('interrupted', ['not_sent', 'unconfirmed'])
+def test_report_retries_only_when_dispatch_was_ruled_out(tmp_path, monkeypatch, interrupted):
+    from app.delivery import report_delivery
+    from app.delivery.baileys_engine import BaileysEngine
+    from app.delivery.baileys_process import BridgeError
+    from types import SimpleNamespace
+
+    monkeypatch.setenv('SMARTPOST_DATA_DIR', str(tmp_path))
+    monkeypatch.setattr(documents, 'esperar_turno', AsyncMock())
+    monkeypatch.setattr(report_delivery.asyncio, 'sleep', AsyncMock())
+    cfg = {'paths': {'logs': str(tmp_path)}, 'whatsapp': {'engine': 'baileys'},
+           'sellers': [{'seller': 'Seller', 'whatsapp_group': 'Grupo'}]}
+    engine = BaileysEngine(cfg)
+    engine.resolver_destino = AsyncMock(return_value=DestinoResuelto('grupo', '1@g.us', 'Grupo', 'cuenta', 'baileys'))
+    client = SimpleNamespace(call=AsyncMock(return_value={'estado': 'sent'}))
+    engine._client = AsyncMock(side_effect=[
+        BridgeError('BRIDGE_CLOSED') if interrupted == 'not_sent' else
+        SimpleNamespace(call=AsyncMock(side_effect=BridgeError('BRIDGE_TIMEOUT', 'unknown'))),
+        client,
+    ])
+    monkeypatch.setattr(report_delivery, 'operacion', lambda cfg, **kwargs: operacion(cfg, engine=engine, **kwargs))
+    report = tmp_path / 'reporte.xlsx'
+    report.write_bytes(b'reporte')
+    run = RunContext('test', datetime(2026, 1, 1), tmp_path)
+    state = StateDB(tmp_path / 'estado.sqlite')
+    try:
+        rows = asyncio.run(send_reports(cfg, {'Seller': report}, state, run, logging.getLogger(__name__)))
+        assert rows[0]['status'] == ('sent' if interrupted == 'not_sent' else 'unconfirmed')
+        assert client.call.await_count == (1 if interrupted == 'not_sent' else 0)
+    finally:
+        state.close()
+
+
 def test_text_retries_only_when_bridge_confirms_not_dispatched():
     from app.delivery.baileys_engine import BaileysEngine
     from app.delivery.types import DestinoResuelto, Resultado

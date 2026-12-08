@@ -24,7 +24,7 @@ test('el puente puede trabajar sin red y termina al cerrar la entrada', async ()
     params: { mode: 'fake', session_dir: resolve('dummy'), app_pid: process.pid } }) + '\n');
   const answer = JSON.parse((await frames.next()).value);
   assert.equal(answer.ok, true);
-  assert.equal(answer.result.baileys_version, '7.0.0-rc14');
+  assert.equal(answer.result.baileys_version, '7.0.0');
   child.stdin.end();
   assert.equal((await exit)[0], 0);
 });

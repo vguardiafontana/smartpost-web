@@ -1,5 +1,8 @@
 ## Actualización de SmartPost Desktop
 
+- Baileys 7.0.0 mejora la vinculación por QR y la recuperación de la conexión.
+- Los reportes reconocen las confirmaciones del servidor y reintentan los fallos anteriores al envío sin repetir los envíos inciertos.
+
 - Se mejora la recuperación de Baileys para permitir envíos consecutivos sin reiniciar la aplicación, evitando repetir automáticamente los envíos sin confirmar.
 - Al buscar teléfonos de distribuidores, se revisan perfiles relacionados por DNI o nombre compatible; si hay varios números, se permite elegir.
 - La configuración de reportes de la web espera a cargar los datos antes de permitir modificarlos.

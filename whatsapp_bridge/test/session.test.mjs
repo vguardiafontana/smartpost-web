@@ -117,6 +117,34 @@ test('muestra una causa clara cuando WhatsApp rechaza la versión', async () => 
   } finally { await engine.close(); }
 });
 
+test('refresca la versión tras un 405 y conserva el intento de vinculación', async () => {
+  const sockets = [], versions = [];
+  let qrReady;
+  const qr = new Promise(resolve => { qrReady = resolve; });
+  const engine = createEngine('ignored', (type, data) => {
+    if (type === 'session.qr') qrReady(data.attempt_id);
+  }, {
+    version: [2, 3000, 1],
+    refreshVersion: async () => [2, 3000, 2],
+    authFactory: () => ({ state: { creds: {} }, save() {}, close() {} }),
+    socketFactory: options => {
+      versions.push(options.version);
+      const socket = { ev: new EventEmitter(), async end() {} };
+      sockets.push(socket);
+      return socket;
+    },
+  });
+  try {
+    await engine.link('prueba');
+    sockets[0].ev.emit('connection.update', { connection: 'close',
+      lastDisconnect: { error: { output: { statusCode: 405 } } } });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(versions, [[2, 3000, 1], [2, 3000, 2]]);
+    sockets[1].ev.emit('connection.update', { qr: 'prueba' });
+    assert.equal(await qr, 'prueba');
+  } finally { await engine.close(); }
+});
+
 test('reutiliza grupos y actualiza la caché cuando cambian los participantes', async () => {
   let client, options, calls = 0;
   const engine = createEngine('ignored', () => {}, {

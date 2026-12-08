@@ -68,6 +68,8 @@ class Bridge:
                     payload = frame["data"]
                     key = (frame["event"], payload.get("attempt_id"))
                     with self._lock:
+                        if frame["event"] == "session.status" and payload["estado"] != "esperando_qr":
+                            self._events.pop(("session.qr", key[1]), None)
                         if len(self._events) >= 32:
                             self._events.pop(next(iter(self._events)))
                         self._events[key] = payload
@@ -91,9 +93,11 @@ class Bridge:
                 if future.set_running_or_notify_cancel():
                     future.set_exception(BridgeError("BRIDGE_CLOSED", "unknown"))
 
-    def take_event(self, name, attempt):
+    def take_link_events(self, attempt):
         with self._lock:
-            return self._events.pop((name, attempt), None)
+            status = self._events.pop(("session.status", attempt), None)
+            qr = self._events.pop(("session.qr", attempt), None)
+            return status, qr
 
     def _request(self, method, params):
         request_id = uuid.uuid4().hex

@@ -51,7 +51,7 @@ node_modules/ansi-regex 5.0.1 MIT https://registry.npmjs.org/ansi-regex/-/ansi-r
 node_modules/ansi-styles 4.3.0 MIT https://registry.npmjs.org/ansi-styles/-/ansi-styles-4.3.0.tgz
 node_modules/async-mutex 0.5.0 MIT https://registry.npmjs.org/async-mutex/-/async-mutex-0.5.0.tgz
 node_modules/atomic-sleep 1.0.0 MIT https://registry.npmjs.org/atomic-sleep/-/atomic-sleep-1.0.0.tgz
-node_modules/baileys 7.0.0-rc14 MIT https://registry.npmjs.org/baileys/-/baileys-7.0.0-rc14.tgz
+node_modules/baileys 7.0.0 MIT https://registry.npmjs.org/baileys/-/baileys-7.0.0.tgz
 node_modules/cacheable 2.5.0 MIT https://registry.npmjs.org/cacheable/-/cacheable-2.5.0.tgz
 node_modules/camelcase 5.3.1 MIT https://registry.npmjs.org/camelcase/-/camelcase-5.3.1.tgz
 node_modules/cliui 6.0.0 ISC https://registry.npmjs.org/cliui/-/cliui-6.0.0.tgz
