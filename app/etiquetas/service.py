@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 import asyncio
+import html
 import json
 import logging
 import math
 import re
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
-from app.etiquetas.preparacion import preparar_remitos
+from app.etiquetas.preparacion import observaciones_para_etiqueta, preparar_remitos
 from app.etiquetas.resultado import GuardadoSinConfirmar, guia_guardada
 
 
@@ -67,13 +69,20 @@ async def remito_existe(api, remito, *, devolver_guia=False):
         headers={'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Referer': api.referer},
         timeout=api.settings['request_timeout_ms'])
     data = await api._json_response(response, 'verificar remito existente')
+
     def numero_remito(row):
-        return str(row.get('remito') or row.get('rto_cliente') or
-                   _get_nested(row, ('dato_flex', 'shipping_id'), ('datos_envios', 'rto_cliente')) or '').strip()
+        value = str(row.get('remito') or row.get('rto_cliente') or
+                    _get_nested(row, ('datos_envios', 'rto_cliente'), ('dato_flex', 'shipping_id')) or '')
+        return html.unescape(re.sub(r'</?a\b[^>]*>', '', value, flags=re.I)).strip()
 
     def inspect(payload):
         rows = _find_rows(payload)
-        raw_rows = payload if isinstance(payload, list) else payload.get('rows') if isinstance(payload, dict) else None
+        raw_rows = payload if isinstance(payload, list) else None
+        if isinstance(payload, dict):
+            raw_rows = next((payload[key] for key in ('rows', 'data', 'results', 'items', 'records', 'guias')
+                             if isinstance(payload.get(key), list)), None)
+            if raw_rows is None and rows == [payload]:
+                raw_rows = rows
         if not isinstance(raw_rows, list) or any(not isinstance(row, dict) for row in raw_rows):
             return None
         values = [numero_remito(row) for row in rows]
@@ -133,7 +142,7 @@ async def seleccionar_flex(context, base, referer, token, cliente, origen, desti
 async def _poner(page, name, value, *, required=False):
     if not value and not required:
         return
-    locator = page.locator(f'[name="{name}"]').first
+    locator = page.locator(f'form:has([name="bulto[]"]) [name="{name}"]').first
     if not await locator.count():
         raise ErrorEtiqueta(f'No encontré el campo {name} en el formulario de Epresis.')
     tag = await locator.evaluate('(el) => el.tagName.toLowerCase()')
@@ -145,9 +154,74 @@ async def _poner(page, name, value, *, required=False):
             raise ErrorEtiqueta(f'No pude seleccionar {name}: verificá el valor en Epresis.')
         await locator.select_option(value=str(matches[0]['value']))
     else:
-        await locator.fill(str(value))
-        await locator.dispatch_event('change')
-        await locator.dispatch_event('blur')
+        # Epresis conserva estas observaciones en el formulario aunque oculte
+        # sus controles. FormData envía los valores si siguen habilitados.
+        if name in {'obs1', 'obs2', 'obs3', 'obs4', 'other_info', 'datosenvios_observaciones'} and not await locator.is_visible():
+            applied = await locator.evaluate("""(el, value) => {
+              if (!el.form || el.matches(':disabled') || el.readOnly ||
+                  !(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return false;
+              el.value = value;
+              el.dispatchEvent(new Event('input', {bubbles: true}));
+              el.dispatchEvent(new Event('change', {bubbles: true}));
+              return true;
+            }""", str(value))
+            if not applied:
+                raise ErrorEtiqueta(f'Epresis no habilitó la observación {name}. No se guardó la guía.')
+            return
+        try:
+            await locator.fill(str(value))
+            await locator.dispatch_event('change')
+            await locator.dispatch_event('blur')
+        except Exception as exc:
+            raise ErrorEtiqueta(f'No pude completar el campo {name} en Epresis. No se guardó la guía.') from exc
+
+
+_FORM_REQUESTS = {
+    '/sucursales/getSucursalesFromClienteJSON', '/clientes/gestion/getClientesServiciosJSON',
+    '/cecos/getCecosByUsuario', '/guias/destinatariosFromClienteJson',
+    '/clientes/checkSegurizarActivo', '/guias/getServiciosByCp',
+    '/guias/getTiemposFromServicioJSON', '/guias/getDestinosFromTiemposAndServicioJSON',
+    '/guias/aforoByCp', '/guias/searchDepositoByCliente', '/sucursales/localidades',
+    '/sucursales/sucursales-terceros', '/precios/adicionales-paqueteria-from-cliente',
+    '/precios/adicionalesRetiroJSON', '/guias/calcularImporteOnLine',
+}
+
+
+@contextmanager
+def _consultas_formulario(page, base):
+    """Espera las consultas del formulario sin depender del tráfico global de jQuery."""
+    pending = {}
+    origin = urlsplit(base).netloc
+
+    def started(request):
+        url = urlsplit(request.url)
+        if url.netloc == origin and url.path in _FORM_REQUESTS:
+            pending[request] = url.path
+
+    def finished(request):
+        pending.pop(request, None)
+
+    async def wait(timeout):
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout / 1000
+        quiet_since = loop.time()
+        while loop.time() < deadline:
+            if pending:
+                quiet_since = loop.time()
+            elif loop.time() - quiet_since >= 0.2:
+                return
+            await asyncio.sleep(0.05)
+        paths = ', '.join(sorted(set(pending.values())))
+        raise ErrorEtiqueta(f'Epresis no terminó de cargar el formulario ({paths}). No se guardó la guía.')
+
+    listeners = {'request': started, 'requestfinished': finished, 'requestfailed': finished}
+    for name, listener in listeners.items():
+        page.on(name, listener)
+    try:
+        yield wait
+    finally:
+        for name, listener in listeners.items():
+            page.remove_listener(name, listener)
 
 
 async def calcular_importe(page, timeout, token=''):
@@ -158,7 +232,11 @@ async def calcular_importe(page, timeout, token=''):
           const form = item?.form || item?.closest('form');
           if (!form) return {error: 'No encontré el formulario de ítems.'};
           const params = new URLSearchParams(new FormData(form));
-          if (!params.has('_token') && token) params.append('_token', token);
+          const extras = document.querySelector('form#frm2');
+          if (extras && extras !== form) {
+            for (const [name, value] of new FormData(extras)) params.append(name, value);
+          }
+          if (!params.get('_token') && token) params.set('_token', token);
           const result = await fetch('/guias/calcularImporteOnLine', {
             method: 'POST', credentials: 'same-origin',
             headers: {'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest',
@@ -175,14 +253,16 @@ async def calcular_importe(page, timeout, token=''):
         raise ErrorEtiqueta(f"Epresis rechazó el cálculo (HTTP {response.get('status')}). No se guardó la guía.")
     try:
         data = json.loads(response.get('text', ''))
-        if isinstance(data, dict) and str(data.get('status')) != '1':
+        if not isinstance(data, dict):
+            raise ValueError('El cálculo no devolvió un objeto.')
+        if str(data.get('status')) != '1':
             detail = data.get('text') or data.get('message') or 'Epresis no confirmó el cálculo.'
             if isinstance(detail, dict):
                 detail = detail.get('message') or detail.get('error') or detail.get('status') or 'Epresis no confirmó el cálculo.'
             raise ErrorEtiqueta(f'No pude calcular el importe: {str(detail)[:300]} No se guardó la guía.')
         result = data['message']
         items = result['productos_finales']
-        if str(data.get('status')) != '1' or result.get('status') != 'ok' or len(items) != 1:
+        if not isinstance(result, dict) or result.get('status') != 'ok' or len(items) != 1:
             raise ValueError('El cálculo no fue confirmado para un ítem.')
         item = items[0]
         if float(item['bultos']) != 1 or float(item['peso']) != 1:
@@ -190,7 +270,7 @@ async def calcular_importe(page, timeout, token=''):
         values = {
             'total_bultos': result['retiro_bultos'], 'total_peso': result['retiro_peso'],
             'precio[]': item['valor_item'], 'peso_final[]': item['peso_mayor'],
-            'flete': result['retiro_precio'], 'seguro': result['importe_seguro'],
+            'flete': result['retiro_precio'], 'seguro': result.get('importe_seguro') or 0,
             'totalFlete': result['importe_total_flete'],
         }
         optional = {'volumetrico[]': item.get('volumetrico'),
@@ -206,12 +286,14 @@ async def calcular_importe(page, timeout, token=''):
         if float(values['total_bultos']) != 1 or float(values['total_peso']) != 1:
             raise ValueError('Los totales no corresponden a un bulto de 1 kg.')
     except (ValueError, TypeError, KeyError, IndexError, json.JSONDecodeError) as exc:
-        raise ErrorEtiqueta('Epresis no confirmó el cálculo del bulto y su importe. No se guardó la guía.') from exc
+        raise ErrorEtiqueta('Epresis no confirmó el cálculo del bulto y su importe. '
+                            f'No se guardó la guía. Dato de cálculo: {exc}.') from exc
     missing = await page.evaluate("""({values, optional}) => {
       const missing = [];
       for (const [name, value] of Object.entries({...values, ...optional})) {
         if (value === null || value === undefined) continue;
-        const fields = [...document.getElementsByName(name)];
+        const form = document.querySelector('[name="bulto[]"]')?.form;
+        const fields = [...(form?.elements || [])].filter(el => el.name === name && !el.disabled);
         if (!fields.length && Object.hasOwn(values, name)) missing.push(name);
         for (const field of fields) field.value = String(value);
       }
@@ -224,7 +306,10 @@ async def calcular_importe(page, timeout, token=''):
 async def capturar_png(page, base, guia, carpeta):
     target = Path(carpeta) / f'etiqueta_{guia}.png'
     if target.exists():
-        raise ErrorEtiqueta(f'La guía {guia} ya existe, pero el archivo PNG ya está en la carpeta. No se sobrescribió.')
+        with target.open('rb') as image:
+            if image.read(8) == b'\x89PNG\r\n\x1a\n':
+                return target
+        raise ErrorEtiqueta(f'Ya hay un archivo inválido con el nombre {target.name}. Podés abrir el enlace de Epresis.')
     response = await page.goto(url_etiqueta(base, guia), wait_until='networkidle', timeout=45000)
     if response and response.status >= 400:
         raise ErrorEtiqueta(f'La guía {guia} se creó, pero la etiqueta respondió HTTP {response.status}.')
@@ -246,7 +331,10 @@ async def capturar_png(page, base, guia, carpeta):
 
 
 async def _guardar_guia(page, api, base, remito, timeout, on_status, *, token=''):
-    button = page.get_by_role('button', name=re.compile(r'^guardar(?:\s+(?:gu[ií]a|env[ií]o))?$', re.I))
+    # Carga de guías contiene otros botones Guardar para modales y adicionales.
+    button = page.locator('form#formulario:has([name="rto_cliente"]) button#save-button:visible')
+    if not await button.count():
+        button = page.get_by_role('button', name=re.compile(r'^guardar(?:\s+(?:gu[ií]a|env[ií]o))?$', re.I))
     if await button.count() != 1:
         raise ErrorEtiqueta(f'No pude identificar el botón Guardar de Epresis. No se envió el remito {remito}.')
     form = await button.evaluate("""(el, token) => {
@@ -264,23 +352,18 @@ async def _guardar_guia(page, api, base, remito, timeout, on_status, *, token=''
       const fields = !form || form.noValidate || el.formNoValidate ? [] : [...form.elements]
         .filter(field => field.name && field.willValidate && !field.validity.valid)
         .map(field => field.name);
-      return {fields, action: form?.getAttribute('action') ? form.action : ''};
+      return {fields, remito: form?.elements.namedItem('rto_cliente')?.value ?? null};
     }""", token)
+    if form['remito'] is not None and form['remito'] != remito:
+        raise ErrorEtiqueta(f'El formulario cambió el remito {remito}. No se guardó la guía.')
     if form['fields']:
         fields = ', '.join(dict.fromkeys(form['fields']))
         raise ErrorEtiqueta(f'Epresis requiere corregir estos campos: {fields}. No se envió el remito {remito}.')
     origin = urlsplit(base)
-    action = urlsplit(form['action'])
-    paths = {'/guias/store_multiitems'}
-    if (action.scheme, action.netloc) == (origin.scheme, origin.netloc) and action.path not in {
-        '/guias/nueva-guia-v2', '/guias/calcularImporteOnLine',
-    }:
-        paths.add(action.path.rstrip('/'))
-
     def is_save(request):
         url = urlsplit(request.url)
         return (request.method == 'POST' and (url.scheme, url.netloc) == (origin.scheme, origin.netloc)
-                and url.path.rstrip('/') in paths)
+                and url.path.rstrip('/') == '/guias/store_multiitems')
 
     sent = False
     dialogs = []
@@ -302,7 +385,11 @@ async def _guardar_guia(page, api, base, remito, timeout, on_status, *, token=''
         response = await pending.value
     except Exception as exc:
         if not sent:
-            detail = f' Epresis mostró: {dialogs[-1]}' if dialogs else ''
+            try:
+                dialogs.extend(await page.locator('.swal-text:visible, .sweet-alert.showSweetAlert:visible p').all_inner_texts())
+            except Exception:
+                pass
+            detail = f' Epresis mostró: {dialogs[-1].strip()[:250]}' if dialogs else ''
             raise ErrorEtiqueta(f'No se detectó el envío del formulario de Epresis para el remito {remito}.{detail}') from exc
         return await _verificar_guardado(api, remito, on_status, exc)
     finally:
@@ -366,6 +453,16 @@ async def _crear_una(page, context, api, settings, pedido, remito, carpeta, on_s
         raise ErrorEtiqueta(f'No pude abrir Carga de guías (HTTP {response.status}).')
     from app.descarga.auth import extract_csrf_token
     token = await extract_csrf_token(page)
+    with _consultas_formulario(page, base) as esperar:
+        await _completar_formulario(page, context, api, base, form_url, pedido, remito, token, timeout,
+                                    esperar, on_status)
+    on_status(f'{remito}: guardando la guía en Epresis…')
+    guia = await _guardar_guia(page, api, base, remito, timeout, on_status, token=token)
+    on_status(f'Guía {guia} creada. Preparando PNG…')
+    return await _preparar_resultado(page, base, guia, remito, carpeta, on_created)
+
+
+async def _completar_formulario(page, context, api, base, form_url, pedido, remito, token, timeout, esperar, on_status):
     cliente = str(pedido.get('cliente_id') or '').strip()
     if not cliente:
         candidates = await api.search_clients(str(pedido.get('cliente') or ''))
@@ -383,11 +480,8 @@ async def _crear_una(page, context, api, settings, pedido, remito, carpeta, on_s
         await page.wait_for_function("() => !!document.querySelector('[name=sender_cp]')?.value", timeout=timeout)
     except Exception as exc:
         raise ErrorEtiqueta('Epresis no completó los datos de origen al seleccionar el cliente.') from exc
-    origin = await page.locator('[name="sender_cp"]').first.input_value()
-    cp, service_id = await seleccionar_flex(context, base, form_url, token, cliente, origin, pedido['codigo_postal'], timeout)
-    if cp != origin:
-        on_status(f'{remito}: FLEX requiere usar el CP de origen 1010.')
-        await _poner(page, 'sender_cp', cp, required=True)
+    await esperar(timeout)
+    origin = (await page.locator('[name="sender_cp"]').first.input_value()).strip()
     fields = {'rto_cliente': remito, 'apellido_nombre': pedido.get('destinatario', ''),
               'calle': pedido['calle'], 'altura': pedido.get('altura', ''), 'piso': pedido.get('piso', ''),
               'dpto': pedido.get('dpto', ''), 'provincia': pedido['provincia'], 'localidad': pedido['localidad'],
@@ -402,23 +496,44 @@ async def _crear_una(page, context, api, settings, pedido, remito, carpeta, on_s
               'hora_desde': pedido.get('destino_hora_desde', ''), 'hora_hasta': pedido.get('destino_hora_hasta', ''),
               'obs1': pedido.get('destino_obs1', ''), 'obs2': pedido.get('destino_obs2', ''),
               'obs3': pedido.get('destino_obs3', ''), 'obs4': pedido.get('destino_obs4', ''),
-              'datosenvios_observaciones': pedido.get('envio_observaciones', ''),
+              'datosenvios_observaciones': observaciones_para_etiqueta(pedido.get('envio_observaciones')),
               'other_info': pedido.get('destino_observaciones', '')}
     for name, value in fields.items():
         await _poner(page, name, value, required=name in {'rto_cliente', 'calle', 'provincia', 'localidad', 'cp'})
+    await esperar(timeout)
+    cp, service_id = await seleccionar_flex(context, base, form_url, token, cliente, origin, pedido['codigo_postal'], timeout)
+    if cp != origin:
+        on_status(f'{remito}: FLEX requiere usar el CP de origen 1010.')
+        await _poner(page, 'sender_cp', cp, required=True)
+        await esperar(timeout)
     try:
         await page.wait_for_function("id => Array.from(document.querySelector('[name=servicio_id]')?.options || []).some(o => o.value === id)", arg=service_id, timeout=timeout)
     except Exception as exc:
         raise ErrorEtiqueta('Epresis no habilitó FLEX en el formulario para esos códigos postales.') from exc
     await _poner(page, 'servicio_id', service_id, required=True)
+    await esperar(timeout)
     for name, value in (('bulto[]', '1'), ('peso[]', '1'), ('bultos_reales', '1')):
         await _poner(page, name, value, required=True)
+    await esperar(timeout)
+    expected = {key: fields[key] for key in ('rto_cliente', 'apellido_nombre', 'calle', 'provincia', 'localidad', 'cp')
+                if fields[key]}
+    expected.update(cliente_id=cliente, servicio_id=service_id, sender_cp=cp)
+    changed = await page.evaluate("""expected => {
+      const form = document.querySelector('[name="bulto[]"]')?.form;
+      const data = form ? new FormData(form) : new FormData();
+      const normalize = value => String(value ?? '').trim().toLowerCase();
+      return Object.entries(expected).filter(([name, value]) => {
+        const field = form?.elements.namedItem(name);
+        const actual = data.get(name);
+        const label = actual && field?.selectedOptions?.[0]?.textContent;
+        return normalize(actual) !== normalize(value) && normalize(label) !== normalize(value);
+      }).map(([name]) => name);
+    }""", expected)
+    if changed:
+        raise ErrorEtiqueta('Epresis modificó los datos antes del cálculo: ' + ', '.join(changed) +
+                            '. No se guardó la guía.')
     on_status(f'{remito}: calculando el importe en Epresis…')
     await calcular_importe(page, timeout, token)
-    on_status(f'{remito}: guardando la guía en Epresis…')
-    guia = await _guardar_guia(page, api, base, remito, timeout, on_status, token=token)
-    on_status(f'Guía {guia} creada. Preparando PNG…')
-    return await _preparar_resultado(page, base, guia, remito, carpeta, on_created)
 
 
 async def _preparar_resultado(page, base, guia, remito, carpeta, on_created, *, existente=False):

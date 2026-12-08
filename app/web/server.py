@@ -361,11 +361,16 @@ def create_app(
     async def crear_etiquetas_web(body: LabelsBody, smartpost_session: str | None = Cookie(default=None, alias=COOKIE_NAME)):
         require_auth(smartpost_session)
         from app.etiquetas.preparacion import altura_valida, cantidad_etiquetas, preparar_remitos
-        required = ('remito', 'cliente', 'calle', 'provincia', 'localidad', 'codigo_postal')
+        required = {
+            'remito': 'remito', 'cliente': 'cliente', 'destinatario': 'destinatario',
+            'calle': 'calle', 'provincia': 'provincia', 'localidad': 'localidad',
+            'codigo_postal': 'código postal',
+        }
         total, seen = 0, set()
-        for item in body.pedidos:
-            if any(not str(item.get(key) or '').strip() for key in required):
-                raise HTTPException(status_code=400, detail='Completá cliente, remito y dirección de todos los pedidos.')
+        for index, item in enumerate(body.pedidos, start=1):
+            missing = [label for key, label in required.items() if not str(item.get(key) or '').strip()]
+            if missing:
+                raise HTTPException(status_code=400, detail=f"Completá {', '.join(missing)} en el pedido {index}.")
             if any(len(str(item.get(key) or '')) > 500 for key in item):
                 raise HTTPException(status_code=400, detail='Revisá los datos de los pedidos: hay un campo demasiado largo.')
             try:
@@ -403,10 +408,12 @@ def create_app(
     async def etiqueta_png_web(job_id: uuid.UUID, artifact_id: uuid.UUID,
                                smartpost_session: str | None = Cookie(default=None, alias=COOKIE_NAME)):
         require_auth(smartpost_session)
-        data = await asyncio.to_thread(label_manager.artifact, job_id.hex, artifact_id.hex)
+        filename, data = await asyncio.to_thread(label_manager.download, job_id.hex, artifact_id.hex)
         if data is None:
             raise HTTPException(status_code=404, detail='No encontré el PNG de esta etiqueta.')
-        return FastAPIResponse(data, media_type='image/png', headers={'Cache-Control': 'no-store', 'Content-Disposition': 'attachment; filename="etiqueta.png"'})
+        return FastAPIResponse(data, media_type='image/png', headers={
+            'Cache-Control': 'no-store', 'Content-Disposition': f'attachment; filename="{filename}"',
+        })
 
     @app.post("/api/denuncias/buscar")
     async def buscar_datos_denuncia(body: SearchGuidesBody, response: Response,

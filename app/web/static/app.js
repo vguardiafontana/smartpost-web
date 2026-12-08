@@ -138,8 +138,8 @@ $('etiquetasSearch').addEventListener('click',async()=>{
     const data=await esperarBusquedaEtiquetas(job);
     etiquetasRows=(data.rows||[]).filter(row=>!row.error).map(row=>({...row,cantidad:1}));
     $('etiquetasOrders').innerHTML=etiquetasRows.map((row,i)=>`<div class="row etiqueta-order" data-index="${i}"><strong>Pedido ${esc(row.entrada||row.guia||'')}</strong>${etiquetasFields.map(([key,label])=>`<label>${esc(label)}<input data-label-field="${key}" type="${key==='cantidad'?'number':'text'}" ${key==='cantidad'?'min="1" max="100"':''} value="${esc(row[key]??'')}"></label>`).join('')}</div>`).join('');
-    const missing=(data.rows||[]).filter(row=>row.error).map(row=>row.entrada||'Pedido');
-    $('etiquetasSearchStatus').textContent=`${etiquetasRows.length} pedido(s) encontrado(s).`+(missing.length?' No encontrados: '+missing.join(', '):'');
+    const missing=(data.rows||[]).filter(row=>row.error).map(row=>`${row.entrada||'Pedido'}: ${row.error}`);
+    $('etiquetasSearchStatus').textContent=`${etiquetasRows.length} pedido(s) encontrado(s).`+(missing.length?' '+missing.join(' · '):'');
     $('etiquetasCreate').classList.toggle('hidden',!etiquetasRows.length);
   }catch(err){$('etiquetasSearchStatus').textContent=[502,503,504].includes(err.status)||err instanceof TypeError?'No pude comunicarme con SmartPost. Volvé a tocar Buscar pedidos.':err.message}finally{$('etiquetasSearch').disabled=false}
 });
@@ -149,11 +149,18 @@ $('etiquetasCreate').addEventListener('click',async()=>{
     const row={...etiquetasRows[i]};element.querySelectorAll('[data-label-field]').forEach(input=>row[input.dataset.labelField]=input.value.trim());
     if(row.cliente!==String(etiquetasRows[i].cliente||''))row.cliente_id='';return row;
   });
-  const needed=['cliente','remito','calle','localidad','provincia','codigo_postal'];
-  if(pedidos.some(row=>needed.some(key=>!String(row[key]||'').trim())||!/^\d+$/.test(row.cantidad)||Number(row.cantidad)<1||Number(row.cantidad)>100))return toast('Completá los datos y una cantidad válida en cada pedido.');
+  const required=new Set(['cliente','remito','destinatario','calle','localidad','provincia','codigo_postal']);
+  for(const [index,row] of pedidos.entries()){
+    const missing=etiquetasFields.filter(([key])=>required.has(key)&&!row[key]).map(([,label])=>label.toLowerCase());
+    if(missing.length)return toast(`Completá ${missing.join(', ')} en el pedido ${index+1}.`);
+    if(!/^\d{1,3}$/.test(row.cantidad)||Number(row.cantidad)<1||Number(row.cantidad)>100)return toast(`Ingresá una cantidad de 1 a 100 en el pedido ${index+1}.`);
+    if(row.altura&&!/^[0-9]+[a-zA-Z]?$/.test(row.altura))return toast(`Revisá la altura en el pedido ${index+1}.`);
+  }
+  if(!pedidos.length)return;
   if(pedidos.reduce((sum,row)=>sum+Number(row.cantidad),0)>100)return toast('Podés crear hasta 100 etiquetas por lote.');
   const request_id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
   etiquetasBusy=true;$('etiquetasCreate').disabled=true;localStorage.setItem('smartpost_label_job',request_id);
+  $('etiquetasResults').replaceChildren();$('etiquetasAll').classList.add('hidden');
   $('etiquetasJob').classList.remove('hidden');$('etiquetasProgress').textContent='Enviando la solicitud…';
   try{
     const job=await solicitarEtiquetas('/api/etiquetas',{request_id,pedidos},()=>{
@@ -182,6 +189,7 @@ async function pollEtiquetas(id, notFound=0){
       if(localStorage.getItem('smartpost_label_job')===id)localStorage.removeItem('smartpost_label_job');
       etiquetasBusy=false;
       $('etiquetasCreate').disabled=false;
+      $('etiquetasScreenLock').classList.add('hidden');
       $('etiquetasProgress').textContent='El servidor no encontró esta solicitud. Podés volver a enviarla.';
       return;
     }

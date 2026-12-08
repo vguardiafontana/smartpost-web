@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import asyncio
-import re
+from html import escape
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from PySide6.QtCore import QObject, QThread, Signal, Slot, QUrl
 from PySide6.QtGui import QDesktopServices
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QTextE
 from app.cambio_estado.service import extract_identifiers
 from app.core.config import load_config
 from app.core.runtime_paths import data_root
+from app.etiquetas.preparacion import altura_valida, cantidad_etiquetas, direccion_etiqueta
 from app.gui.workers import BusquedaGuiasWorker
 from app.gui.splitters import panel_splitter
 
@@ -27,14 +29,18 @@ class CrearWorker(QObject):
 
     @Slot()
     def run(self):
-        created = []
+        created = {}
+
+        def record(item):
+            created[item['remito']] = item
+
         try:
             from app.etiquetas.service import crear_etiquetas
             result = asyncio.run(crear_etiquetas(load_config(), self.pedidos, self.carpeta, self.progress.emit,
-                                                 on_created=lambda item: created.append(item)))
+                                                 on_created=record, on_result=record, reutilizar=True))
             self.finished.emit(True, result, '')
         except Exception as exc:
-            self.finished.emit(False, created, str(exc) or 'No pude crear las etiquetas.')
+            self.finished.emit(False, list(created.values()), str(exc) or 'No pude crear las etiquetas.')
 
 
 class EtiquetasPage(QWidget):
@@ -72,6 +78,10 @@ class EtiquetasPage(QWidget):
         self.table.setHorizontalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
         panels.addWidget(self.table); panels.setSizes([150, 450])
         self.status = QLabel('Buscá un pedido para comenzar.'); self.status.setWordWrap(True); layout.addWidget(self.status)
+        self.links = QLabel()
+        self.links.setWordWrap(True)
+        self.links.setOpenExternalLinks(True)
+        layout.addWidget(self.links)
         self.create = QPushButton('Crear etiquetas PNG'); self.create.setProperty('primary', True)
         self.create.setEnabled(False); self.create.clicked.connect(self.crear); layout.addWidget(self.create)
 
@@ -95,7 +105,8 @@ class EtiquetasPage(QWidget):
             return
         self.rows = []; self.table.setRowCount(0)
         self.status.setText('Buscando pedidos en Epresis…')
-        self._start(BusquedaGuiasWorker(identifiers), self.buscado)
+        self.links.clear()
+        self._start(BusquedaGuiasWorker(identifiers, for_labels=True), self.buscado)
 
     def buscado(self, ok, rows, error):
         if not ok:
@@ -108,11 +119,7 @@ class EtiquetasPage(QWidget):
                 problems.append(f"{source.get('entrada', 'Pedido')}: {source['error']}")
                 continue
             row = dict(source); row['cantidad'] = 1
-            if not row.get('calle') and row.get('domicilio'):
-                match = re.fullmatch(r'(.+?)\s+(\d+[a-zA-Z]?)', row['domicilio'].strip())
-                row['calle'] = match.group(1) if match else row['domicilio']
-                if match and not row.get('altura'):
-                    row['altura'] = match.group(2)
+            row['calle'], row['altura'] = direccion_etiqueta(row.get('calle'), row.get('altura'), row.get('domicilio'))
             self.rows.append(row)
         self.table.setRowCount(len(self.rows))
         for index, row in enumerate(self.rows):
@@ -133,14 +140,18 @@ class EtiquetasPage(QWidget):
             if item['cliente'] != str(original.get('cliente') or ''):
                 item['cliente_id'] = ''
             try:
-                item['cantidad'] = int(item['cantidad'])
+                item['cantidad'] = cantidad_etiquetas(item['cantidad'])
                 if item['cantidad'] < 1 or item['cantidad'] > 100:
                     raise ValueError()
             except ValueError:
                 QMessageBox.warning(self, 'Cantidad inválida', 'Ingresá entre 1 y 100 etiquetas por pedido.')
                 return
+            if item['altura'] and not altura_valida(item['altura']):
+                QMessageBox.warning(self, 'Altura inválida', f'Revisá la altura en la fila {index + 1}.')
+                return
             fields = (('remito', 'remito original'), ('cliente', 'cliente'), ('calle', 'calle'),
-                      ('provincia', 'provincia'), ('localidad', 'localidad'), ('codigo_postal', 'código postal'))
+                      ('destinatario', 'destinatario'), ('provincia', 'provincia'),
+                      ('localidad', 'localidad'), ('codigo_postal', 'código postal'))
             missing = [label for key, label in fields if not item.get(key)]
             if missing:
                 QMessageBox.warning(self, 'Faltan datos', f"Completá {', '.join(missing)} en la fila {index + 1}.")
@@ -148,6 +159,7 @@ class EtiquetasPage(QWidget):
             pedidos.append(item)
         if not pedidos:
             return
+        self.links.clear()
         self.status.setText('Preparando etiquetas…')
         worker = CrearWorker(pedidos, self.carpeta)
         worker.progress.connect(self.status.setText)
@@ -155,10 +167,23 @@ class EtiquetasPage(QWidget):
 
     def creado(self, ok, result, error):
         missing = [item for item in result if not item.get('png')]
+        links = []
+        if len(result) > 1:
+            from app.etiquetas.service import url_etiquetas
+            origin = urlsplit(result[0]['url'])
+            combined = url_etiquetas(f'{origin.scheme}://{origin.netloc}', [item['guia'] for item in result])
+            links.append(f'<a href="{escape(combined)}">Abrir todas en Epresis</a>')
+        for item in result:
+            suffix = ' · ya existía' if item.get('existente') else ''
+            links.append(f'<a href="{escape(item["url"])}">{escape(item["remito"])}</a>{suffix}')
+        self.links.setText(' &nbsp; '.join(links))
         if ok:
-            self.status.setText(f'Se crearon {len(result)} etiqueta(s); {len(missing)} sin PNG.')
+            existing = sum(bool(item.get('existente')) for item in result)
+            self.status.setText(f'{len(result) - existing} etiqueta(s) nueva(s), {existing} existente(s), {len(missing)} sin PNG.')
             if missing:
-                QMessageBox.warning(self, 'Etiquetas sin PNG', 'Las guías se crearon, pero no pude guardar algunas imágenes. No las vuelvas a crear. Abrí estas direcciones en Epresis:\n\n' + '\n'.join(item['url'] for item in missing))
+                QMessageBox.warning(self, 'Etiquetas sin PNG', 'Podés abrir las etiquetas desde el módulo.\n\n' +
+                                    '\n'.join(f"{item['remito']}: {item.get('png_error', 'No pude guardar la imagen.')}"
+                                              for item in missing))
         else:
             details = error
             if result:

@@ -32,7 +32,7 @@ def wait_job(manager, job_id):
 
 
 def pedido():
-    return {'cliente': 'Prueba', 'remito': '12345', 'calle': 'Calle', 'provincia': 'Buenos Aires',
+    return {'cliente': 'Prueba', 'remito': '12345', 'destinatario': 'Persona de prueba', 'calle': 'Calle', 'provincia': 'Buenos Aires',
             'localidad': 'Lanús', 'codigo_postal': '1824', 'cantidad': '1'}
 
 
@@ -58,12 +58,19 @@ def test_png_saved_and_available_with_result(tmp_path):
         created(item)
         png = tmp_path / 'label.png'; png.write_bytes(b'png-de-prueba')
         result({**item, 'png': str(png)})
+        second = {'remito': '12345-02', 'guia': '123457',
+                  'url': 'https://example.invalid/guias/remito/imprimir-guia?guia_id=123457'}
+        created(second)
+        result({**second, 'png': str(tmp_path / 'archivo-no-disponible.png')})
     manager = LabelJobs(threading.Lock(), runner=runner, store=_FileReportStore(tmp_path / 'store'))
     ident = uuid.uuid4().hex
     manager.create(ident, [pedido()])
     job = wait_job(manager, ident)
     assert job['status'] == 'completed'
-    assert manager.artifact(ident, job['results'][0]['artifact_id']) == b'png-de-prueba'
+    assert manager.download(ident, job['results'][0]['artifact_id']) == ('etiqueta_123456.png', b'png-de-prueba')
+    assert job['results'][1]['png_error']
+    assert 'artifact_id' not in job['results'][1]
+    assert 'guia_id=123456,123457' in job['url_todas']
     assert 'pedidos' not in job
     app = create_app(security=WebSecuritySettings(pin='246810', session_secret='x' * 64), manager=Manager(), label_manager=manager)
     with TestClient(app, base_url='https://testserver') as client:
@@ -73,6 +80,7 @@ def test_png_saved_and_available_with_result(tmp_path):
         response = client.get(path)
         assert response.status_code == 200 and response.content == b'png-de-prueba'
         assert response.headers['content-type'] == 'image/png'
+        assert 'etiqueta_123456.png' in response.headers['content-disposition']
 
 
 def test_label_endpoints_auth_and_validation(tmp_path):
@@ -83,6 +91,8 @@ def test_label_endpoints_auth_and_validation(tmp_path):
         assert client.post('/api/etiquetas', json=body).status_code == 401
         client.post('/api/auth/login', json={'pin': '246810'})
         assert client.post('/api/etiquetas', json={**body, 'pedidos': [{**pedido(), 'calle': ''}]}).status_code == 400
+        missing = client.post('/api/etiquetas', json={**body, 'pedidos': [{**pedido(), 'destinatario': ''}]})
+        assert missing.status_code == 400 and 'destinatario' in missing.json()['detail']
         assert client.post('/api/etiquetas', json={**body, 'pedidos': [pedido(), pedido()]}).status_code == 400
         assert client.post('/api/etiquetas', json={**body, 'pedidos': [{**pedido(), 'cantidad': '999999999999'}]}).status_code == 400
         response = client.post('/api/etiquetas', json=body)

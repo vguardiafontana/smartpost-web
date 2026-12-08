@@ -143,13 +143,13 @@ class LabelJobs:
         with self.lock:
             return self.public(self.store.get(job_id))
 
-    def artifact(self, job_id, artifact_id):
+    def download(self, job_id, artifact_id):
         with self.lock:
             job = self.store.get(job_id)
             item = next((item for item in (job or {}).get('results', []) if item.get('artifact_id') == artifact_id), None)
             if not item:
-                return None
-            return self.store.get_artifact(job_id, artifact_id)
+                return None, None
+            return f'etiqueta_{int(item["guia"])}.png', self.store.get_artifact(job_id, artifact_id)
 
     def _run(self, job_id):
         def update(**values):
@@ -170,9 +170,16 @@ class LabelJobs:
                     row['existente'] = True
                 if item.get('png'):
                     artifact_id = uuid.uuid4().hex
-                    data = Path(item['png']).read_bytes()
-                    self.store.put_artifact(job_id, {'id': artifact_id, 'filename': 'etiqueta_' + item['guia'] + '.png', 'content_type': 'image/png'}, data)
-                    row['artifact_id'] = artifact_id
+                    try:
+                        data = Path(item['png']).read_bytes()
+                        self.store.put_artifact(job_id, {'id': artifact_id, 'filename': 'etiqueta_' + item['guia'] + '.png',
+                                                         'content_type': 'image/png'}, data)
+                    except Exception:
+                        logging.getLogger(__name__).exception('No pude almacenar el PNG de la guía %s', item['guia'])
+                        row['png_error'] = 'No pude guardar el PNG. Abrí la etiqueta en Epresis desde el enlace.'
+                    else:
+                        row['artifact_id'] = artifact_id
+                        row.pop('png_error', None)
                 if item.get('png_error'):
                     row['png_error'] = item['png_error']
                 origin = urlsplit(item['url'])

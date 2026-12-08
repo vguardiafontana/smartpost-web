@@ -13,6 +13,18 @@ _DIRECCION = re.compile(
 )
 _CALLE_NUMERADA = re.compile(r'(?:calle|avenida|av\.?|ruta(?: nacional| provincial)?|rn|rp)\s+[0-9]+[A-Za-z]?', re.I)
 _SIN_NUMERO = re.compile(r'[, ]+\s*(?:s\s*/?\s*n|sin n[uú]mero)\.?$', re.I)
+_ORIGEN_MERCADO_FLEX = re.compile(
+    r'^\s*pedido\s+creado\s+desde\s+mercado\s*flex\b'
+    r'(?:[ .:/-]+api\b(?:\s+v?\d+(?:\.\d+)*)?(?:\s+pantalla\b)?)?'
+    r'[\s.,:;/–-]*',
+    re.IGNORECASE,
+)
+
+
+def observaciones_para_etiqueta(value) -> str:
+    """Separa el aviso de importación de Mercado Flex de las notas del pedido."""
+    lines = str(value or '').splitlines()
+    return '\n'.join(clean for line in lines if (clean := _ORIGEN_MERCADO_FLEX.sub('', line).strip()))
 
 
 def altura_valida(value) -> str:

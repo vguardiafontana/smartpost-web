@@ -1,5 +1,8 @@
 ## Actualización de SmartPost Desktop
 
+- Se corrige la creación de etiquetas en Desktop y web, con datos del destinatario, cálculo y guardado de Epresis.
+- Si el remito ya existe, se recupera su etiqueta. El aviso interno de Mercado Flex se excluye de las etiquetas nuevas.
+
 - Baileys 7.0.0 mejora la vinculación por QR y la recuperación de la conexión.
 - Los reportes reconocen las confirmaciones del servidor y reintentan los fallos anteriores al envío sin repetir los envíos inciertos.
 

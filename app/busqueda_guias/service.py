@@ -1072,6 +1072,60 @@ def _label_details(details: dict[str, str], labeled: dict[str, str]) -> dict[str
     return details
 
 
+def _label_buyer_columns(details: dict[str, str], row: dict) -> None:
+    """La grilla de Epresis también devuelve el comprador en columnas planas."""
+    columns = {
+        "destinatario": ("comprador_apellido_nombre",),
+        "calle": ("comprador_calle",), "altura": ("comprador_altura",),
+        "piso": ("comprador_piso",), "dpto": ("comprador_dpto",),
+        "provincia": ("comprador_provincia",), "localidad": ("comprador_localidad",),
+        "codigo_postal": ("comprador_cp",),
+        "telefono": ("comprador_celular", "comprador_telefono"),
+        "email": ("comprador_email",),
+        "destino_empresa": ("comprador_empresa",), "destino_nro_socio": ("nro_socio",),
+        "destino_documento": ("comprador_documento", "comprador_dni"),
+        "destino_cuit": ("comprador_cuit",), "destino_observaciones": ("comprador_other_info",),
+        "destino_hora_desde": ("comprador_horario_desde",), "destino_hora_hasta": ("comprador_horario_hasta",),
+        "envio_observaciones": ("datosenvios_observaciones", "datos_envios_observaciones"),
+        **{f"destino_obs{i}": (f"comprador_obs{i}",) for i in range(1, 5)},
+    }
+    for key, names in columns.items():
+        value = _first(*(row.get(name) for name in names))
+        if value:
+            details[key] = altura_valida(value) if key == "altura" else value
+
+
+async def _label_buyer_form(page) -> dict[str, str]:
+    """Lee los campos originales del destino, separados de la dirección de origen."""
+    fields = {
+        "cliente_id": "cliente_id", "remito": "rto_cliente",
+        "destinatario": "apellido_nombre", "calle": "calle", "altura": "altura",
+        "piso": "piso", "dpto": "dpto", "provincia": "provincia", "localidad": "localidad",
+        "codigo_postal": "cp", "telefono": "celular", "email": "email",
+        "destino_empresa": "empresa", "destino_tipo_doc": "tipo_doc",
+        "destino_documento": "documento", "destino_cuit": "cuit", "destino_nro_socio": "nroSocio",
+        "destino_autorizado": "apellido_nombre_autorizado", "destino_documento_autorizado": "documento_autorizado",
+        "destino_tipo_iva": "comprador_tipo_iva", "destino_fecha_servicio": "fecha_servicio",
+        "destino_hora_desde": "hora_desde", "destino_hora_hasta": "hora_hasta",
+        "envio_observaciones": "datosenvios_observaciones", "destino_observaciones": "other_info",
+        **{f"destino_obs{i}": f"obs{i}" for i in range(1, 5)},
+    }
+    return await page.evaluate("""fields => {
+      const form = document.querySelector('#formulario [name="rto_cliente"]')?.form;
+      if (!form) return {};
+      const result = {};
+      for (const [key, name] of Object.entries(fields)) {
+        const value = form.elements.namedItem(name)?.value?.trim();
+        if (value) result[key] = value;
+      }
+      if (result.cliente_id) {
+        const option = form.elements.namedItem('cliente_id')?.selectedOptions?.[0];
+        if (option) result.cliente = option.textContent.trim();
+      }
+      return result;
+    }""", fields)
+
+
 def _exact_registry_identity(dni_key: str, excel_dist: dict) -> bool:
     """Only an unambiguous registry row for the guide's DNI is trustworthy."""
     return bool(dni_key and excel_dist and excel_dist.get("phone")
@@ -1147,17 +1201,14 @@ async def search_shipments(cfg: dict, identifiers: list[str], logger, *, for_lab
                     details["tipo_detectado"] = resolved.detected_type
 
                     if for_labels:
-                        labeled = {}
-                        required = ("cliente", "remito", "destinatario", "calle", "altura", "localidad", "provincia", "codigo_postal")
-                        if any(not details.get(field) for field in required):
-                            try:
-                                show_url = settings["base_url"].rstrip("/") + f"/guias/editar-guia-v2/show/{guide}"
-                                await page.goto(show_url, wait_until="domcontentloaded", timeout=settings["request_timeout_ms"])
-                                labeled = await _scrape_labeled_values(page)
-                                _merge_show(details, labeled)
-                            except Exception as exc:
-                                logger.warning("[ETIQUETAS] No pude completar show/%s: %s", guide, exc)
-                        out.append(_label_details(details, labeled))
+                        _label_buyer_columns(details, row)
+                        try:
+                            show_url = settings["base_url"].rstrip("/") + f"/guias/editar-guia-v2/show/{guide}"
+                            await page.goto(show_url, wait_until="domcontentloaded", timeout=settings["request_timeout_ms"])
+                            details.update(await _label_buyer_form(page))
+                        except Exception as exc:
+                            logger.warning("[ETIQUETAS] No pude leer el formulario de la guía %s: %s", guide, type(exc).__name__)
+                        out.append(_label_details(details, {}))
                         continue
 
                     # Completar datos que el filtro no exponga usando el show ya conocido.

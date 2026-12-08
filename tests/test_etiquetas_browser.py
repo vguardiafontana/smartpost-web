@@ -73,16 +73,20 @@ class EtiquetasBrowserTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_creacion_simulada_y_png(self):
         from playwright.async_api import async_playwright
-        html = '''<meta name="csrf-token" content="simulado"><form>
+        html = '''<meta name="csrf-token" content="simulado">
+        <form id="otro"><input name="cp" value="0000"><button type="button">Guardar</button></form>
+        <form id="frm2"><input name="adicional[]" value="valor-simulado"></form>
+        <form id="formulario" action="/coberturas/save">
         <select name="cliente_id" onchange="document.querySelector('[name=sender_cp]').value='1019'"><option value="">Cliente</option></select>
         <input name="sender_cp"><input name="rto_cliente"><input name="apellido_nombre"><input name="calle">
         <input name="altura"><input name="piso"><input name="dpto"><input name="provincia"><input name="localidad">
         <input name="cp"><input name="celular"><input name="email"><input name="empresa"><input name="tipo_doc">
         <input name="documento"><input name="cuit"><input name="other_info"><select name="servicio_id"><option value="10">FLEX</option></select>
+        <div hidden><input name="obs1"><input name="datosenvios_observaciones"></div>
         <input name="bulto[]" value="0"><input name="peso[]" value="0"><input name="bultos_reales">
         <input name="total_bultos"><input name="total_peso"><input name="precio[]"><input name="peso_final[]">
         <input name="flete"><input name="seguro"><input name="totalFlete">
-        <button type="button" onclick="fetch('/guias/store_multiitems',{method:'POST',body:new URLSearchParams(new FormData(document.querySelector('form')))})">GUARDAR</button></form>'''
+        <button id="save-button" type="button" onclick="fetch('/guias/store_multiitems',{method:'POST',body:new URLSearchParams(new FormData(this.form))})">GUARDAR</button></form>'''
         label = '''<body><div style="width:260px;height:380px;border:1px solid black">
         REMITENTE<br>DESTINATARIO<br><svg width="160" height="50"><text x="0" y="20">12345</text></svg><canvas width="80" height="80"></canvas></div></body>'''
         async with async_playwright() as p:
@@ -111,7 +115,8 @@ class EtiquetasBrowserTest(unittest.IsolatedAsyncioTestCase):
             page = await context.new_page()
             pedido = {'cliente_id': '1', 'cliente': 'Cliente prueba', 'destinatario': 'Persona prueba',
                       'calle': 'Calle prueba', 'altura': '1420', 'provincia': 'Provincia',
-                      'localidad': 'Localidad', 'codigo_postal': '1759'}
+                      'localidad': 'Localidad', 'codigo_postal': '1759', 'destino_obs1': 'Tocar timbre',
+                      'envio_observaciones': 'Pedido creado desde mercadoflex. Api v2 pantalla\nDejar en recepción'}
             with tempfile.TemporaryDirectory() as folder, \
                  patch('app.etiquetas.service.remito_existe', new=AsyncMock(return_value=False)), \
                  patch('app.etiquetas.service.seleccionar_flex', new=AsyncMock(return_value=('1010', '10'))):
@@ -124,9 +129,15 @@ class EtiquetasBrowserTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(requests[0][1]['bulto[]'], ['1'])
                 self.assertEqual(requests[0][1]['peso[]'], ['1'])
                 self.assertEqual(requests[0][1]['_token'], ['simulado'])
+                self.assertEqual(requests[0][1]['adicional[]'], ['valor-simulado'])
+                self.assertEqual(requests[0][1]['cp'], ['1759'])
                 self.assertEqual(requests[1][1]['precio[]'], ['2500'])
                 self.assertEqual(requests[1][1]['totalFlete'], ['2500'])
                 self.assertEqual(requests[1][1]['altura'], ['1420'])
+                self.assertEqual(requests[1][1]['obs1'], ['Tocar timbre'])
+                self.assertEqual(requests[1][1]['datosenvios_observaciones'], ['Dejar en recepción'])
+                self.assertEqual(requests[1][1]['localidad'], ['Localidad'])
+                self.assertEqual(requests[1][1]['cp'], ['1759'])
                 saved = []
                 with patch('app.etiquetas.service.capturar_png', new=AsyncMock(side_effect=RuntimeError('Error de imagen'))):
                     fallback = await _crear_una(page, context, SimpleNamespace(),

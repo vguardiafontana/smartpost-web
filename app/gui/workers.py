@@ -281,9 +281,10 @@ class BusquedaGuiasWorker(QObject):
     log_line = Signal(str)
     finished = Signal(bool, object, str)
 
-    def __init__(self, identifiers):
+    def __init__(self, identifiers, *, for_labels=False):
         super().__init__()
         self.identifiers = list(identifiers or [])
+        self.for_labels = for_labels
 
     @Slot()
     def run(self):
@@ -293,7 +294,8 @@ class BusquedaGuiasWorker(QObject):
             run_id = datetime.now().strftime("busqueda_guias_%Y%m%d_%H%M%S")
             handler = GuiLogHandler(self.log_line.emit)
             logger = setup_logging(resolve_path(cfg, "logs"), run_id, False, extra_handlers=[handler])
-            rows = asyncio.run(search_shipments(cfg, self.identifiers, logger.getChild("BUSQUEDA_GUIAS")))
+            rows = asyncio.run(search_shipments(cfg, self.identifiers, logger.getChild("BUSQUEDA_GUIAS"),
+                                                for_labels=self.for_labels))
             self.finished.emit(True, rows, "")
         except Exception:
             self.finished.emit(False, [], traceback.format_exc())
