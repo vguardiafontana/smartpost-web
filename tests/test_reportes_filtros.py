@@ -201,6 +201,7 @@ def test_mobile_user_can_configure_filtered_report():
         page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
         page.route('**/*', respond); page.goto('https://smartpost.test/')
         page.locator('#openReportsBtn').click(); page.locator('#manageSellersBtn').click()
+        page.wait_for_function("!document.querySelector('#reportFilterControls').disabled")
         page.locator('#filterVisits').uncheck(); page.locator('#addFilterBtn').click()
         page.locator('#filterName').fill('Ruta FLEX'); page.locator('#filterService').select_option('FLEX')
         page.locator('#filterStates input[value="70"]').check(); page.locator('#filterForm button[type="submit"]').click()
