@@ -216,7 +216,7 @@ class BaileysEngine:
             if exc.code in {"BRIDGE_TIMEOUT", "BRIDGE_CLOSED", "ENGINE_ERROR"}:
                 cerrar_puente()
             return Resultado("unconfirmed", id_envio, codigo="SEND_UNCONFIRMED",
-                             detalle=detalle("SEND_UNCONFIRMED"))
+                             detalle=detalle("SEND_UNCONFIRMED") + f" (Conexión: {exc.code})")
         status = raw["estado"]
         code = raw.get("codigo") or "SEND_UNCONFIRMED"
         return Resultado(status, id_envio, raw.get("referencia"),

@@ -10,6 +10,7 @@ from app.cambio_estado.states import STATES
 from app.cambio_estado.service import extract_identifiers
 from app.gui.error_dialog import ErrorDialog
 from app.gui.workers import CambioEstadoDirectWorker
+from app.gui.splitters import panel_splitter
 
 
 class CambioEstadoPage(QWidget):
@@ -25,14 +26,14 @@ class CambioEstadoPage(QWidget):
         root = QVBoxLayout(self); root.setContentsMargins(8,8,8,8); root.setSpacing(12)
         top = QHBoxLayout()
         back = QPushButton("← Inicio"); back.clicked.connect(self.back_requested.emit)
-        title = QLabel("Cambio de estado"); title.setStyleSheet("font-size:22px;font-weight:800;")
+        title = QLabel("Cambio de estado v1 · Arribo de paquetes"); title.setStyleSheet("font-size:22px;font-weight:800;")
         top.addWidget(back); top.addWidget(title); top.addStretch(1); root.addLayout(top)
 
         warning = QLabel(
-            "Pegá las guías, remitos o Guías Agente, elegí el estado y tocá CAMBIAR ESTADO. "
+            "Cambio directo por Arribo de paquetes. Pegá las guías, remitos o Guías Agente, elegí el estado y tocá CAMBIAR ESTADO. "
             "SmartPost resuelve y deduplica los pedidos automáticamente antes de enviar los cambios a Epresis."
         )
-        warning.setWordWrap(True); warning.setStyleSheet("color:#7a4b00;background:#fff3cd;padding:9px;border-radius:6px;")
+        warning.setWordWrap(True); warning.setStyleSheet("color:#c5b6ff;background:#303244;padding:9px;border-radius:6px;")
         root.addWidget(warning)
 
         controls_box = QGroupBox("Nuevo estado e identificadores")
@@ -52,11 +53,13 @@ class CambioEstadoPage(QWidget):
         self.bulk_input.setMinimumHeight(120); cv.addWidget(self.bulk_input)
         buttons = QHBoxLayout()
         self.change_btn = QPushButton("CAMBIAR ESTADO")
+        self.change_btn.setProperty("primary", True)
         self.change_btn.setMinimumHeight(42); self.change_btn.setStyleSheet("font-weight:800;")
         self.change_btn.clicked.connect(self._change)
         clear = QPushButton("Limpiar"); clear.clicked.connect(self._clear)
         buttons.addWidget(self.change_btn); buttons.addWidget(clear); buttons.addStretch(1); cv.addLayout(buttons)
-        root.addWidget(controls_box)
+        panels = panel_splitter(); root.addWidget(panels, 1)
+        panels.addWidget(controls_box)
 
         result_box = QGroupBox("Resultado")
         rv = QVBoxLayout(result_box)
@@ -70,7 +73,7 @@ class CambioEstadoPage(QWidget):
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         for c in (0,1,2,3,4,5,7): self.table.horizontalHeader().setSectionResizeMode(c, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(6, QHeaderView.Stretch)
-        rv.addWidget(self.table); root.addWidget(result_box, 1)
+        rv.addWidget(self.table); panels.addWidget(result_box)
 
         self.logs = QTextEdit(); self.logs.setReadOnly(True); self.logs.setMaximumHeight(145)
         self.logs.setStyleSheet("font-family:Consolas,monospace;font-size:10px;"); root.addWidget(self.logs)

@@ -125,10 +125,9 @@ def test_desktop_modules_navigation_icon_and_silent_launch(tmp_path, monkeypatch
     window = MainWindow(); window.show(); app.processEvents()
     assert not window.windowIcon().isNull()
     assert hasattr(window, 'cambio_estado_v2_page')
-    assert not hasattr(window, 'cambio_estado_page')
-    assert not any(button.text() == 'Cambio de estado' for button in window.findChildren(QPushButton))
+    assert hasattr(window, 'cambio_estado_page')
     assert window.cambio_estado_v2_page.date_edit.calendarPopup()
-    assert {'home_page', 'cambio_estado_v2_page', 'reports_page', 'denuncias_page',
+    assert {'home_page', 'cambio_estado_page', 'cambio_estado_v2_page', 'reports_page', 'denuncias_page',
             'busqueda_guias_page', 'visitas_fotos_page', 'mensajes_choferes_page',
             'distribuidor_page', 'etiquetas_page'} <= set(window.nav_buttons)
     for name, button in window.nav_buttons.items():
@@ -145,6 +144,30 @@ def test_desktop_modules_navigation_icon_and_silent_launch(tmp_path, monkeypatch
     assert 'console=False' in Path('packaging/SmartPost.spec').read_text()
     assert 'SmartPost.Desktop' in Path('desktop.py').read_text()
     assert 'pythonw.exe' in Path('ABRIR_SMARTPOST.vbs').read_text()
+
+
+def test_cambio_v1_resuelve_y_aplica_por_arribo_sin_enviar_a_epresis(tmp_path, monkeypatch):
+    from app.gui.workers import CambioEstadoDirectWorker
+    from app.cambio_estado import service as legacy
+    import app.gui.workers as workers
+
+    monkeypatch.setattr(workers, 'load_config', lambda: {'paths': {'logs': str(tmp_path)}})
+    analyzed = [
+        {'input_value': '100', 'retiro_id': 100, 'resolution_status': 'resolved'},
+        {'input_value': '101', 'resolution_status': 'unresolved'},
+    ]
+    analyze = AsyncMock(return_value=analyzed)
+    apply = AsyncMock(return_value=[{'retiro_id': 100, 'change_status': 'ok'}])
+    monkeypatch.setattr(legacy, 'analyze_identifiers', analyze)
+    monkeypatch.setattr(legacy, 'apply_state_change', apply)
+    worker = CambioEstadoDirectWorker(['100', '101'], 70)
+    completed = []
+    worker.finished.connect(lambda *args: completed.append(args))
+    worker.run()
+    assert completed[0][0] is True
+    assert completed[0][1][0]['change_status'] == 'ok'
+    assert completed[0][1][1]['resolution_status'] == 'unresolved'
+    assert apply.await_args.args[1:3] == (analyzed, 70)
 
 
 @pytest.mark.skipif(not os.environ.get('SMARTPOST_TEST_BROWSER'), reason='Chromium local no configurado')

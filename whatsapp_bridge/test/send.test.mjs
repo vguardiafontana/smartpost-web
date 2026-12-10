@@ -68,3 +68,17 @@ test('un envío colgado vence sin confirmarse ni dejar listeners activos', async
   assert.equal(result.codigo, 'SUBMIT_TIMEOUT');
   assert.equal(ws.listenerCount('CB:ack,class:message'), 0);
 });
+
+test('conserva una confirmación positiva aunque falle luego la respuesta local', async () => {
+  const ev = new EventEmitter(), ws = new EventEmitter();
+  const socket = {
+    user: { id: '55@s.whatsapp.net' }, ev, ws,
+    async sendMessage(jid, content, { messageId }) {
+      ws.emit('CB:ack,class:message', { attrs: { id: messageId, from: jid } });
+      throw new Error('Se perdió la respuesta local');
+    },
+  };
+  const result = await send(socket, 'text.send', { id_envio: 'test', texto: 'prueba' },
+    { jid: '11@g.us' }, () => {}, new Map(), 20);
+  assert.equal(result.estado, 'sent');
+});

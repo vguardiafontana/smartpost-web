@@ -1,5 +1,8 @@
 ## Actualización de SmartPost Desktop
 
+- Se recupera Cambio de estado v1 mediante Arribo de paquetes, junto a la versión v2.
+- Baileys conserva la confirmación positiva del servidor aunque falle después la respuesta local. Si se interrumpe la conexión, muestra el código correspondiente.
+
 - Se corrige la creación de etiquetas en Desktop y web, con datos del destinatario, cálculo y guardado de Epresis.
 - Si el remito ya existe, se recupera su etiqueta. El aviso interno de Mercado Flex se excluye de las etiquetas nuevas.
 

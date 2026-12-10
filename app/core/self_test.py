@@ -37,7 +37,7 @@ def run_self_test(report_path: str) -> int:
             app.processEvents()
             assert window.archive_toggle_btn.text() == 'Archivar / desarchivar'
             assert window.cambio_estado_v2_page.date_edit.calendarPopup()
-            assert not hasattr(window, 'cambio_estado_page')
+            assert window.stack.indexOf(window.cambio_estado_page) >= 0
             assert window.stack.indexOf(window.mensajes_choferes_page) >= 0
             assert window.stack.indexOf(window.distribuidor_page) >= 0
             assert window.stack.indexOf(window.etiquetas_page) >= 0

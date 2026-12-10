@@ -24,6 +24,7 @@ from app.gui.setup_wizard import InitialSetupWizard
 from app.gui.workers import PipelineWorker, WhatsAppLoginWorker, WhatsAppArchiveToggleWorker
 from app.gui.denuncias_page import DenunciasPage
 from app.gui.cambio_estado_v2_page import CambioEstadoV2Page
+from app.gui.cambio_estado_page import CambioEstadoPage
 from app.gui.busqueda_guias_page import BusquedaGuiasPage
 from app.gui.visitas_fotos_page import VisitasFotosPage
 from app.gui.mensajes_choferes_page import DriverMessagesPage
@@ -71,7 +72,8 @@ class MainWindow(QMainWindow):
         label = QLabel("TU ESPACIO DE TRABAJO"); label.setObjectName("eyebrow"); side.addWidget(label)
         side.addSpacing(28)
         self.nav_buttons = {}
-        for key, text in (("home_page", "Inicio"), ("cambio_estado_v2_page", "Cambio de estado v2"), ("reports_page", "Reportes y Visitas"),
+        for key, text in (("home_page", "Inicio"), ("cambio_estado_v2_page", "Cambio de estado v2"),
+                          ("cambio_estado_page", "Cambio de estado v1"), ("reports_page", "Reportes y Visitas"),
                           ("denuncias_page", "Denuncias"), ("busqueda_guias_page", "Búsqueda de guías"),
                           ("visitas_fotos_page", "Visitas sin foto"), ("mensajes_choferes_page", "Mensajes a choferes"),
                           ("distribuidor_page", "Distribuidor"), ("etiquetas_page", "Creación de etiquetas")):
@@ -97,6 +99,9 @@ class MainWindow(QMainWindow):
         self.cambio_estado_v2_page = CambioEstadoV2Page()
         self.cambio_estado_v2_page.back_requested.connect(lambda: self.stack.setCurrentWidget(self.home_page))
         self.stack.addWidget(self.cambio_estado_v2_page)
+        self.cambio_estado_page = CambioEstadoPage()
+        self.cambio_estado_page.back_requested.connect(lambda: self.stack.setCurrentWidget(self.home_page))
+        self.stack.addWidget(self.cambio_estado_page)
         self.denuncias_page = DenunciasPage(); self.denuncias_page.back_requested.connect(lambda: self.stack.setCurrentWidget(self.home_page))
         self.stack.addWidget(self.denuncias_page)
         self.busqueda_guias_page = BusquedaGuiasPage(); self.busqueda_guias_page.back_requested.connect(lambda: self.stack.setCurrentWidget(self.home_page))
@@ -151,6 +156,7 @@ class MainWindow(QMainWindow):
             ("06", "Mensajes a choferes", "Prepará mensajes por pedido y revisalos antes de enviar.", "mensajes_choferes_page"),
             ("07", "Distribuidor", "Buscá un distribuidor y escribile directamente.", "distribuidor_page"),
             ("08", "Creación de etiquetas", "Creá guías nuevas y guardá sus etiquetas en PNG.", "etiquetas_page"),
+            ("09", "Cambio de estado v1", "Actualizá pedidos desde Arribo de paquetes.", "cambio_estado_page"),
         )
         for index, (number, title, body, target) in enumerate(modules):
             card = self._module_card(title, body, "Abrir módulo", number)
