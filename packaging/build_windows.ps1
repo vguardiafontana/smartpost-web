@@ -102,6 +102,9 @@ foreach ($QtTest in $QtTests) {
 Remove-TreeRobust (Join-Path $Root "build\SmartPost")
 Remove-TreeRobust (Join-Path $Root "dist\SmartPost")
 
+if ($Version -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') { throw "Versión inválida: $Version" }
+[System.IO.File]::WriteAllText((Join-Path $Root "build\desktop-version.txt"), $Version)
+
 Invoke-Checked $Python -m PyInstaller --noconfirm --clean (Join-Path $Root "packaging\SmartPost.spec")
 
 # Fallar inmediatamente si Playwright's Node driver no quedó empaquetado.

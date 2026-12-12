@@ -1,5 +1,7 @@
 ## Actualización de SmartPost Desktop
 
+- SmartPost busca y descarga actualizaciones automáticamente y las instala al cerrar la aplicación, conservando la configuración del usuario.
+
 - Los sellers, sus grupos y días de reporte se cargan como configuración inicial, incluidos Megaten y Farmanoi.
 - SAMEDAY EN RUTA usa la fecha elegida para el lote y reconoce el servicio 8, SM y Same day.
 - Se evita que los mensajes internos de Baileys interfieran con la confirmación de los reportes de WhatsApp.

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from datetime import datetime
+import tempfile
+import threading
 
-from PySide6.QtCore import Qt, QDate, QThread, QTimer, QUrl, QSize
+from PySide6.QtCore import Qt, QDate, QThread, QTimer, QUrl, QSize, QObject, Signal
 from PySide6.QtGui import QColor, QBrush, QDesktopServices, QIcon
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QDateEdit,
@@ -32,6 +34,10 @@ from app.gui.distribuidor_page import DistribuidorPage
 from app.gui.etiquetas_page import EtiquetasPage
 
 
+class UpdateSignals(QObject):
+    ready = Signal(str)
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -49,8 +55,34 @@ class MainWindow(QMainWindow):
         self.worker = None
         self.chat_thread = None
         self.chat_worker = None
+        self._pending_update = None
+        self._update_signals = UpdateSignals(self)
+        self._update_signals.ready.connect(self._update_ready)
         self._build_ui()
         QTimer.singleShot(100, self._first_run_if_needed)
+        QTimer.singleShot(10000, self._check_for_update)
+
+    def _check_for_update(self):
+        from app.core.desktop_update import installed_version, download_update
+        version = installed_version()
+        if not version:
+            return
+        signals = self._update_signals
+
+        def check():
+            try:
+                path = download_update(version, tempfile.gettempdir())
+                if path:
+                    signals.ready.emit(str(path))
+            except Exception:
+                # Sin conexión o publicación incompleta: se vuelve a intentar al abrir.
+                pass
+
+        threading.Thread(target=check, daemon=True, name='smartpost-update').start()
+
+    def _update_ready(self, path):
+        self._pending_update = path
+        self.statusBar().showMessage('Actualización descargada: se instalará al cerrar SmartPost.')
 
     def _build_ui(self):
         central = QWidget(); self.setCentralWidget(central)
@@ -409,4 +441,10 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Proceso en curso", "Esperá a que termine el proceso antes de cerrar SmartPost.")
             event.ignore()
             return
+        if self._pending_update:
+            from app.core.desktop_update import install_after_exit
+            try:
+                install_after_exit(self._pending_update)
+            except OSError:
+                QMessageBox.warning(self, 'Actualización', 'No pude iniciar la actualización. SmartPost volverá a intentarlo la próxima vez.')
         super().closeEvent(event)

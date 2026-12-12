@@ -15,6 +15,7 @@ if not BROWSERS.exists():
     )
 
 datas = [
+    (str(ROOT / "build" / "desktop-version.txt"), "."),
     (str(ROOT / "assets" / "TEMPLATE_REPORTE.xlsx"), "assets"),
     (str(ROOT / "assets" / "PROMPT_MAESTRO.md"), "assets"),
     (str(ROOT / "assets" / "smartpost.ico"), "assets"),
