@@ -43,6 +43,7 @@ def test_configuracion_predeterminada_y_preferencias_existentes():
         'CLASS': 'Class / SmartPost', 'PINTURERIAS SAN ANTONIO': 'SmartPost // Pintureria San Antoni',
         'PINTURERIA MILCOLORES': 'Mil colores // SmartPost', 'APOLLO': 'Rainbow / APOLLO SRL / SMART POST',
         'MEGATEN': 'Megaten >< SmartPost',
+        'FARMANOI': 'Farmanoi><SmartPost',
     }
     old = {'sellers': [{'seller': 'PERSONALIZADO', 'whatsapp_group': 'Mi grupo'}],
            'desktop_report_seller_overrides': []}
