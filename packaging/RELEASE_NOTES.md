@@ -1,5 +1,9 @@
 ## Actualización de SmartPost Desktop
 
+- Los sellers, sus grupos y días de reporte se cargan como configuración inicial, incluidos Megaten y Farmanoi.
+- SAMEDAY EN RUTA usa la fecha elegida para el lote y reconoce el servicio 8, SM y Same day.
+- Se evita que los mensajes internos de Baileys interfieran con la confirmación de los reportes de WhatsApp.
+
 - Se recupera Cambio de estado v1 mediante Arribo de paquetes, junto a la versión v2.
 - Baileys conserva la confirmación positiva del servidor aunque falle después la respuesta local. Si se interrumpe la conexión, muestra el código correspondiente.
 

@@ -9,7 +9,6 @@ from datetime import datetime
 from pathlib import Path
 
 from app.core.config import resolve_path
-from app.core.dates import business_now
 from app.core.models import RunContext
 from app.core.state import StateDB
 from app.core.utils import zip_files
@@ -68,7 +67,6 @@ def _write_run_summary(cfg: dict, run: RunContext, payload: dict) -> None:
 
 def run_pipeline(cfg: dict, run: RunContext, state: StateDB, logger, visible_epresis: bool = False, progress_callback=None) -> int:
     started = time.perf_counter()
-    started_at = business_now()
 
     def emit(stage: str, stage_status: str, **payload):
         # `payload` puede contener su propio campo `status` (por ejemplo
@@ -150,19 +148,18 @@ def run_pipeline(cfg: dict, run: RunContext, state: StateDB, logger, visible_epr
             summary["visitas"] = {"status": "disabled"}
             emit("visitas", "ok", status="disabled")
 
-        # Additional report is based on the actual business day at launch.
+        # Usar la misma fecha elegida para todo el lote, incluso después de medianoche.
         en_ruta_path = None
         en_ruta_raw = None
         if options['sameday']:
-            today_run = RunContext(run.run_id, started_at, run.work_dir, run.dry_run)
-            route = asyncio.run(download_visits(global_cfg, today_run, logger, visible=visible_epresis, en_ruta_sameday=True))
+            route = asyncio.run(download_visits(global_cfg, run, logger, visible=visible_epresis, en_ruta_sameday=True))
             summary["en_ruta_sameday"] = {"status": route.status, "error": route.error}
             if route.status == "error":
                 raise RuntimeError("SAMEDAY en ruta terminó con error: " + str(route.error))
             if route.status == "downloaded":
                 en_ruta_raw = Path(route.local_file)
                 route_cfg = {**cfg, "visitas": {**(cfg.get("visitas") or {}), "filename": "SAMEDAY EN RUTA {date_short}.xlsx"}}
-                route_excel = convert_visits_csv_to_xlsx(route_cfg, today_run, en_ruta_raw, logger, sameday_only=True)
+                route_excel = convert_visits_csv_to_xlsx(route_cfg, run, en_ruta_raw, logger, sameday_only=True)
                 if route_excel.get("status") == "generated":
                     en_ruta_path = Path(route_excel["path"])
                 summary["en_ruta_sameday"].update(route_excel)

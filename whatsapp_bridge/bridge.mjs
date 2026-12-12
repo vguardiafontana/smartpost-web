@@ -1,3 +1,4 @@
+import './quiet_console.mjs';
 import { isAbsolute } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { lines, ProtocolError, request, write } from './protocol.mjs';

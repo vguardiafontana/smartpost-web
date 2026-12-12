@@ -58,7 +58,7 @@ def test_desktop_independent_toggles_and_filtered_delivery(tmp_path, monkeypatch
     monkeypatch.setattr(orchestrator, 'download_all', AsyncMock(return_value={}))
     seen = []
     async def download(cfg, run, logger, **kwargs):
-        seen.append((cfg['visitas']['enabled'], kwargs))
+        seen.append((cfg['visitas']['enabled'], kwargs, run.date_slash))
         return SimpleNamespace(status='downloaded', local_file=str(tmp_path / 'raw.csv'), error='')
     monkeypatch.setattr(orchestrator, 'download_visits', download)
     def convert(cfg, run, raw, logger, **kwargs):
@@ -69,6 +69,7 @@ def test_desktop_independent_toggles_and_filtered_delivery(tmp_path, monkeypatch
     monkeypatch.setattr(orchestrator, '_cleanup_old_archives', lambda *_: None)
     assert orchestrator.run_pipeline(cfg, run, MagicMock(), logging.getLogger(__name__)) == 0
     assert len(seen) == 2 and seen[0][1]['en_ruta_sameday'] is True
+    assert seen[0][2] == '01/01/2026'
     assert seen[1][1]['state_ids_override'] == [70] and all(item[0] for item in seen)
     assert sent.await_args.kwargs['visits_path'] is None
     assert sent.await_args.kwargs['filtered_reports'][0]['group'] == 'Grupo'

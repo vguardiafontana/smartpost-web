@@ -12,6 +12,28 @@ test('rechaza campos fuera del protocolo', () => {
   assert.throws(() => request(Buffer.from(JSON.stringify(frame))), /BAD_REQUEST/);
 });
 
+test('los mensajes de dependencias no contaminan el protocolo ni exponen sesiones', async () => {
+  const script = `
+    await import('./quiet_console.mjs');
+    const { write } = await import('./protocol.mjs');
+    console.info('Opening session:', { privateKey: 'dato-privado' });
+    console.log('mensaje de dependencia');
+    write({id:'test', ok:true, result:{estado:'sent'}});
+  `;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
+    cwd: fileURLToPath(new URL('..', import.meta.url)), stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let output = '', errors = '';
+  child.stdout.on('data', chunk => { output += chunk; });
+  child.stderr.on('data', chunk => { errors += chunk; });
+  const [code] = await once(child, 'close');
+  assert.equal(code, 0);
+  assert.equal(errors, '');
+  const lines = output.trim().split('\n');
+  assert.equal(lines.length, 1);
+  assert.equal(JSON.parse(lines[0]).result.estado, 'sent');
+});
+
 test('el puente puede trabajar sin red y termina al cerrar la entrada', async () => {
   const child = spawn(process.execPath, [fileURLToPath(new URL('../bridge.mjs', import.meta.url))], {
     env: { ...process.env, SMARTPOST_WA_TEST_ONLY: '1' }, stdio: ['pipe', 'pipe', 'ignore'],

@@ -361,7 +361,7 @@ class MainWindow(QMainWindow):
         elif vstatus=="error":self._cell(vr,1,"✗ Error","bad")
         route=summary.get('en_ruta_sameday',{}) or {}; rr=row_by.get('SAMEDAY EN RUTA'); route_status=route.get('status')
         if route_status=='generated': self._cell(rr,1,'✓ Descargado','ok'); self._cell(rr,2,'✓ XLSX','ok')
-        elif route_status=='no_data': self._cell(rr,1,'Sin registros','warn'); self._cell(rr,2,'—','warn')
+        elif route_status=='no_data': self._cell(rr,1,'Sin registros','warn'); self._cell(rr,2,'—','warn'); self._cell(rr,3,'No enviado','warn')
         elif route_status=='disabled': self._cell(rr,1,'Deshabilitado','warn'); self._cell(rr,2,'—','warn'); self._cell(rr,3,'—','warn')
         for item in summary.get('reportes_filtros',[]) or []:
             row=row_by.get(item.get('name')); status=item.get('status')

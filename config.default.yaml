@@ -282,6 +282,48 @@ sellers:
   whatsapp_group: 'Rainbow / APOLLO SRL / SMART POST'
   date_mode: month_to_selected
 desktop_report_seller_overrides:
+- base: ENVIO PACK
+  changes: {report_days: [0, 1, 2, 3, 4, 6]}
+  unset: []
+- base: ZETABURGOS
+  changes: {report_days: [0, 1, 2, 3, 4, 5, 6]}
+  unset: []
+- base: GIANGIU
+  changes: {report_days: [0, 1, 2, 3, 4, 5, 6]}
+  unset: []
+- base: ENOTEK
+  changes: {report_days: [0, 1, 2, 3, 4, 6]}
+  unset: []
+- base: JAGUAR
+  changes: {report_days: [0, 1, 2, 3, 4, 6]}
+  unset: []
+- base: FARMALAND
+  changes: {report_days: [0, 1, 2, 3, 4, 6]}
+  unset: []
+- base: ONECLICK
+  changes: {report_days: [0, 1, 2, 3, 4, 6]}
+  unset: []
+- base: G-COMMERCE
+  changes: {report_days: [0, 1, 2, 3, 4, 5, 6]}
+  unset: []
+- base: PINTURERIAS MM / TIMARO
+  changes: {report_days: [0, 1, 2, 3, 4, 5, 6]}
+  unset: []
+- base: TECNONUBEL
+  changes: {report_days: [0, 1, 2, 3, 4, 5, 6]}
+  unset: []
+- base: CLASS
+  changes: {report_days: [0, 1, 2, 3, 4, 5, 6]}
+  unset: []
+- base: PINTURERIAS SAN ANTONIO
+  changes: {report_days: [0, 1, 2, 3, 4, 6]}
+  unset: []
+- base: PINTURERIA MILCOLORES
+  changes: {report_days: [0, 1, 2, 3, 4, 5, 6]}
+  unset: []
+- base: APOLLO
+  changes: {report_days: [0, 1, 2, 3, 4, 6]}
+  unset: []
 - base: null
   changes:
     seller: MEGATEN
@@ -295,6 +337,18 @@ desktop_report_seller_overrides:
     - MEGATEN S.A.
     require_exact_client: true
     report_days: [0, 1, 2, 3, 4]
+  unset: []
+- base: null
+  changes:
+    seller: FARMANOI
+    enabled: true
+    aliases: [FARMANOI]
+    whatsapp_group: 'Farmanoi><SmartPost'
+    date_mode: single_day
+    expected_empresa: FARMANOI
+    search_terms: [FARMANOI]
+    require_exact_client: true
+    report_days: [0, 1, 2, 3, 4, 5]
   unset: []
 
 denuncias:
