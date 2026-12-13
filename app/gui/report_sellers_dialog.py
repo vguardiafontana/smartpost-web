@@ -81,7 +81,7 @@ class ReportSellersDialog(QDialog):
         note = QLabel('Configuración local de Desktop. No modifica los sellers de otros módulos ni la configuración de Web.'); note.setWordWrap(True); layout.addWidget(note)
         options = desktop_options(load_config())
         self.visits_enabled = QCheckBox('Generar VISITAS'); self.visits_enabled.setChecked(options['visitas'])
-        self.sameday_enabled = QCheckBox('Generar SAMEDAY EN RUTA'); self.sameday_enabled.setChecked(options['sameday'])
+        self.sameday_enabled = QCheckBox('Habilitar botón SAMEDAY EN RUTA'); self.sameday_enabled.setChecked(options['sameday'])
         switches = QHBoxLayout(); switches.addWidget(self.visits_enabled); switches.addWidget(self.sameday_enabled); switches.addStretch(); layout.addLayout(switches)
         self.custom = options.get('custom', [])
         self.filter_list = QListWidget(); self.filter_list.setMaximumHeight(105); layout.addWidget(QLabel('Reportes por filtro')); layout.addWidget(self.filter_list)

@@ -60,6 +60,16 @@ def desktop_options(cfg):
     return deepcopy(cfg.get('reportes_por_filtro') or defaults(cfg))
 
 
+def report_run_config(cfg, sameday_only=False):
+    """Elegir los reportes del lote sin modificar las opciones guardadas."""
+    options = desktop_options(cfg)
+    if sameday_only:
+        return {**cfg, 'sellers': [], 'reportes_por_filtro': {
+            'visitas': False, 'sameday': True, 'custom': []}, '_sameday_only': True}
+    options['sameday'] = False
+    return {**cfg, 'reportes_por_filtro': options}
+
+
 def save_desktop(options):
     from app.core.config import load_config, save_config
     from app.reportes.desktop_sellers import apply_desktop_sellers

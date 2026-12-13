@@ -15,6 +15,7 @@ from app.core.logging import setup_logging
 from app.core.models import RunContext
 from app.core.state import StateDB
 from app.pipeline.orchestrator import run_pipeline
+from app.reportes.filter_reports import report_run_config
 
 
 class GuiLogHandler(logging.Handler):
@@ -34,17 +35,18 @@ class PipelineWorker(QObject):
     stage = Signal(str, str, object)
     finished = Signal(int, object, str)
 
-    def __init__(self, selected_date, dry_run: bool):
+    def __init__(self, selected_date, dry_run: bool, sameday_only: bool = False):
         super().__init__()
         self.selected_date = selected_date
         self.dry_run = dry_run
+        self.sameday_only = sameday_only
 
     @Slot()
     def run(self):
         run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
         state = None
         try:
-            cfg = apply_desktop_sellers(load_config())
+            cfg = report_run_config(apply_desktop_sellers(load_config()), self.sameday_only)
             work_dir = resolve_path(cfg, "work") / run_id
             ctx = RunContext(run_id=run_id, selected_date=self.selected_date, work_dir=work_dir, dry_run=self.dry_run)
             handler = GuiLogHandler(self.log_line.emit)

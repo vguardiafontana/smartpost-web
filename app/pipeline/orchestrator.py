@@ -90,7 +90,7 @@ def run_pipeline(cfg: dict, run: RunContext, state: StateDB, logger, visible_epr
 
         # 1) DESCARGA
         emit("epresis", "running")
-        results = asyncio.run(download_all(cfg, run, state, logger, visible=visible_epresis))
+        results = {} if cfg.get('_sameday_only') else asyncio.run(download_all(cfg, run, state, logger, visible=visible_epresis))
         errors = {s: r.error for s, r in results.items() if r.status == "error"}
         no_data = sorted(s for s, r in results.items() if r.status == "no_data")
         downloaded = {s: r for s, r in results.items() if r.status == "downloaded"}
