@@ -79,6 +79,7 @@ $env:SMARTPOST_TEST_CHROMIUM = $env:SMARTPOST_TEST_BROWSER
 # Run Qt test modules in separate processes so native GUI teardown cannot
 # interfere with other modules or corrupt the exit status of the full suite.
 $QtTests = @(
+    "tests/test_update_gui.py",
     "tests/test_date_defaults.py",
     "tests/test_whatsapp_settings.py",
     "tests/test_denuncia_extension.py",

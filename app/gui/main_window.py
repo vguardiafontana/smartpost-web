@@ -35,7 +35,7 @@ from app.gui.etiquetas_page import EtiquetasPage
 
 
 class UpdateSignals(QObject):
-    ready = Signal(str)
+    finished = Signal(str, str)
 
 
 class MainWindow(QMainWindow):
@@ -56,33 +56,61 @@ class MainWindow(QMainWindow):
         self.chat_thread = None
         self.chat_worker = None
         self._pending_update = None
+        self._update_running = False
+        self._update_manual = False
         self._update_signals = UpdateSignals(self)
-        self._update_signals.ready.connect(self._update_ready)
+        self._update_signals.finished.connect(self._update_finished)
         self._build_ui()
         QTimer.singleShot(100, self._first_run_if_needed)
         QTimer.singleShot(10000, self._check_for_update)
 
-    def _check_for_update(self):
+    def _check_for_update(self, manual=False):
         from app.core.desktop_update import installed_version, download_update
+        if self._pending_update:
+            if manual:
+                QMessageBox.information(self, 'Actualizaciones', 'La actualización ya está descargada. Cerrá SmartPost para instalarla.')
+            return
+        if self._update_running:
+            if manual:
+                self._update_manual = True
+                self.statusBar().showMessage('Buscando actualizaciones…')
+            return
         version = installed_version()
         if not version:
+            if manual:
+                QMessageBox.information(self, 'Actualizaciones', 'La búsqueda de actualizaciones está disponible en la versión instalada de SmartPost.')
             return
+        self._update_running = True
+        self._update_manual = manual
+        if manual:
+            self.statusBar().showMessage('Buscando actualizaciones…')
         signals = self._update_signals
 
         def check():
             try:
                 path = download_update(version, tempfile.gettempdir())
-                if path:
-                    signals.ready.emit(str(path))
+                signals.finished.emit('ready' if path else 'current', str(path or ''))
             except Exception:
-                # Sin conexión o publicación incompleta: se vuelve a intentar al abrir.
-                pass
+                signals.finished.emit('error', '')
 
         threading.Thread(target=check, daemon=True, name='smartpost-update').start()
 
-    def _update_ready(self, path):
-        self._pending_update = path
-        self.statusBar().showMessage('Actualización descargada: se instalará al cerrar SmartPost.')
+    def _update_finished(self, status, path):
+        manual = self._update_manual
+        self._update_running = False
+        self._update_manual = False
+        if status == 'ready':
+            self._pending_update = path
+            message = 'Actualización descargada: se instalará al cerrar SmartPost.'
+            self.statusBar().showMessage(message)
+            if manual:
+                QMessageBox.information(self, 'Actualizaciones', message)
+        elif manual and status == 'current':
+            self.statusBar().showMessage('SmartPost está actualizado.')
+            QMessageBox.information(self, 'Actualizaciones', 'Ya tenés la última versión de SmartPost.')
+        elif manual:
+            self.statusBar().showMessage('No se pudieron buscar actualizaciones.')
+            QMessageBox.warning(self, 'Actualizaciones', 'No pude buscar o descargar la actualización. Revisá tu conexión y volvé a intentar.')
 
     def _build_ui(self):
         central = QWidget(); self.setCentralWidget(central)
@@ -113,8 +141,14 @@ class MainWindow(QMainWindow):
             button.clicked.connect(lambda checked=False, key=key: self._navigate(key))
             self.nav_buttons[key] = button; side.addWidget(button)
         side.addStretch()
-        foot = QLabel("DESKTOP\nTodo en un solo lugar"); foot.setStyleSheet("color:#a5a7ba;font-size:11px;")
-        side.addWidget(foot); outer.addWidget(sidebar)
+        from app.core.desktop_update import installed_version
+        version = installed_version()
+        foot = QLabel(f"SMARTPOST DESKTOP\nVersión {version}" if version else "SMARTPOST DESKTOP\nVersión de desarrollo")
+        foot.setStyleSheet("color:#a5a7ba;font-size:11px;"); foot.setWordWrap(True)
+        side.addWidget(foot)
+        self.update_btn = QPushButton('Buscar actualizaciones')
+        self.update_btn.clicked.connect(lambda: self._check_for_update(manual=True))
+        side.addWidget(self.update_btn); outer.addWidget(sidebar)
         workspace = QWidget(); workspace.setObjectName("workspace")
         root = QVBoxLayout(workspace); root.setContentsMargins(24, 20, 24, 16); root.setSpacing(20)
         outer.addWidget(workspace, 1)

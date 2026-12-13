@@ -1,5 +1,7 @@
 ## Actualización de SmartPost Desktop
 
+- La barra lateral muestra la versión instalada e incluye un botón para buscar actualizaciones.
+
 - SAMEDAY EN RUTA se genera y envía desde su propio botón, separado de los demás reportes.
 
 - SmartPost busca y descarga actualizaciones automáticamente y las instala al cerrar la aplicación, conservando la configuración del usuario.
