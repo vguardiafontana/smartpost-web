@@ -4,6 +4,7 @@ import os
 import threading
 import uuid
 from base64 import b64decode
+from concurrent.futures import Future
 from dataclasses import asdict, replace
 from unicodedata import normalize
 
@@ -14,6 +15,7 @@ from app.delivery.types import DestinoResuelto, EstadoSesion, Grupo, Resultado
 TEXT = {
     "BUSY": "WhatsApp está ocupado. Esperá a que termine la operación.",
     "UNLINKED": "Vinculá WhatsApp para seguir.",
+    "PAIRING_REQUIRED": "WhatsApp necesita una nueva vinculación. Tocá Vincular WhatsApp y escaneá el QR si aparece.",
     "RECONNECTING": "Se perdió la conexión. SmartPost está intentando recuperarla.",
     "RECONNECT_FAILED": "No pude reconectar. Revisá internet y tocá Vincular WhatsApp.",
     "VERSION_UNSUPPORTED": "WhatsApp rechazó la versión de conexión. Revisá internet y volvé a tocar Vincular WhatsApp.",
@@ -57,15 +59,21 @@ class WhatsAppError(RuntimeError):
 
 
 _bridge = None
+_bridge_ready = None
 _guard = threading.Lock()
 
 
-def cerrar_puente():
-    global _bridge
+def cerrar_puente(expected=None):
+    global _bridge, _bridge_ready
     with _guard:
+        if expected is not None and _bridge is not expected:
+            return
         old, _bridge = _bridge, None
-    if old is not None:
-        old.close()
+        ready, _bridge_ready = _bridge_ready, None
+        if ready is not None and not ready.done():
+            ready.set_exception(BridgeError('BRIDGE_CLOSED'))
+        if old is not None:
+            old.close()
 
 
 class BaileysEngine:
@@ -77,27 +85,45 @@ class BaileysEngine:
         self.executable = executable
 
     async def _client(self):
-        global _bridge
+        global _bridge, _bridge_ready
         folder = resolve_path(self.cfg, "whatsapp_baileys_profile")
         with _guard:
             if _bridge is not None and (_bridge.process.poll() is not None or _bridge._reader_closed or
                                        _bridge.session_dir != folder.resolve() or _bridge.fake != self.fake):
                 old, _bridge = _bridge, None
+                if _bridge_ready is not None and not _bridge_ready.done():
+                    _bridge_ready.set_exception(BridgeError('BRIDGE_CLOSED'))
+                _bridge_ready = None
                 old.close()
             if _bridge is None:
-                _bridge = Bridge(folder, fake=self.fake, executable=self.executable)
+                from app.core.runtime_paths import data_root
+                log_dir = resolve_path(self.cfg, 'logs') if self.cfg.get('paths', {}).get('logs') else data_root() / 'runtime/logs'
+                _bridge = Bridge(folder, fake=self.fake, executable=self.executable,
+                                 diagnostic_path=log_dir / 'whatsapp-session.log')
+                _bridge_ready = Future()
                 fresh = True
             else:
                 fresh = False
             client = _bridge
+            ready = _bridge_ready
         if fresh:
             try:
                 hello = await client.hello()
-                if hello != {"protocol": 1, "node_version": "26.13.1", "baileys_version": "7.0.0"}:
+                from app.core.runtime_paths import NODE_VERSION
+                if hello != {"protocol": 1, "node_version": NODE_VERSION, "baileys_version": "7.2.3"}:
                     raise BridgeError("WRONG_NODE")
-            except BaseException:
-                cerrar_puente()
+                with _guard:
+                    if not ready.done():
+                        ready.set_result(True)
+            except BaseException as exc:
+                with _guard:
+                    if not ready.done():
+                        ready.set_exception(exc if isinstance(exc, Exception) else BridgeError('BRIDGE_CLOSED'))
+                    if _bridge is client:
+                        _bridge, _bridge_ready = None, None
+                        client.close()
                 raise
+        await asyncio.shield(asyncio.wrap_future(ready))
         return client
 
     async def _call(self, name, params=None, timeout=30):
@@ -105,12 +131,20 @@ class BaileysEngine:
         # el proceso se cierre antes de devolver su respuesta.
         safe_to_retry = name in {"session.status", "groups.list", "destination.resolve"}
         for attempt in range(2):
+            client = None
             try:
-                return await (await self._client()).call(name, params, timeout)
+                client = await self._client()
+                return await client.call(name, params, timeout)
             except BridgeError as exc:
                 recoverable = exc.code in {"BRIDGE_CLOSED", "BRIDGE_TIMEOUT", "ENGINE_ERROR"}
                 if attempt == 0 and safe_to_retry and recoverable:
-                    cerrar_puente()
+                    if client is not None:
+                        cerrar_puente(client)
+                    if name != 'session.status':
+                        await self._ready()
+                    continue
+                if attempt == 0 and name in {'groups.list', 'destination.resolve'} and exc.code == 'RECONNECTING':
+                    await self._ready()
                     continue
                 raise WhatsAppError(exc.code, retryable=exc.retryable or (safe_to_retry and recoverable)) from None
 
@@ -173,7 +207,7 @@ class BaileysEngine:
                 try:
                     await client.call("session.cancel", {"attempt_id": attempt}, timeout=5)
                 except BridgeError:
-                    cerrar_puente()
+                    cerrar_puente(client)
                 client.take_link_events(attempt)
 
     async def listar_grupos(self):
@@ -214,7 +248,7 @@ class BaileysEngine:
                 return Resultado("not_sent", id_envio, codigo=exc.code, detalle=detalle(exc.code),
                                  reintentable=exc.retryable)
             if exc.code in {"BRIDGE_TIMEOUT", "BRIDGE_CLOSED", "ENGINE_ERROR"}:
-                cerrar_puente()
+                cerrar_puente(client)
             return Resultado("unconfirmed", id_envio, codigo="SEND_UNCONFIRMED",
                              detalle=detalle("SEND_UNCONFIRMED") + f" (Conexión: {exc.code})")
         status = raw["estado"]

@@ -16,7 +16,7 @@ def run_self_test(report_path: str) -> int:
         with tempfile.TemporaryDirectory(prefix='smartpost-self-test-') as temporary:
             os.environ['SMARTPOST_DATA_DIR'] = temporary
             os.environ['QT_QPA_PLATFORM'] = 'offscreen'
-            from app.core.runtime_paths import configure_bundled_playwright, resource_path
+            from app.core.runtime_paths import configure_bundled_playwright, resource_path, chromium_options
             configure_bundled_playwright()
             from app.core.config import load_config, save_config, resolve_path
             from app.core.utils import sha256_file
@@ -78,7 +78,7 @@ def run_self_test(report_path: str) -> int:
             from playwright.async_api import async_playwright
             async def browser_check():
                 async with async_playwright() as p:
-                    browser = await p.chromium.launch(headless=True)
+                    browser = await p.chromium.launch(headless=True, **chromium_options())
                     try:
                         page = await browser.new_page()
                         await page.route('**/*', lambda route: route.abort())

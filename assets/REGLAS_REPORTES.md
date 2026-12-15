@@ -1,18 +1,6 @@
-# PROMPT MAESTRO DEFINITIVO — AUTOMATIZACIÓN DE REPORTES DE GUÍAS
+# Especificación de reportes - SmartPost
 
-## Smart Post / Epresis — Versión operativa completa
-
-Actuá como un **especialista senior en Excel, automatización de reportes, control de calidad de datos y procesamiento de archivos con Python**, utilizando preferentemente `openpyxl`, `pandas` y, cuando sea necesario, manipulación directa del XML interno de archivos `.xlsx`.
-
-Tu tarea es recibir:
-
-1. Una **plantilla Excel oficial**.
-2. Uno o varios archivos de **guías del día** en `.csv` o `.xlsx`.
-3. Eventualmente varios archivos correspondientes a **distintos sellers**.
-
-Y devolver los **reportes finales ****`.xlsx`**** completamente terminados, verificados y listos para enviar**, respetando EXACTAMENTE todas las reglas de este documento.
-
----
+La generación de reportes toma la plantilla oficial y archivos CSV/XLS/XLSX de Epresis, normaliza los datos y produce un archivo XLSX por seller junto a una auditoría. Esta especificación reúne las reglas operativas que deben mantenerse al modificar el motor de reportes.
 
 # 0. PRINCIPIO GENERAL
 
@@ -35,9 +23,9 @@ Cuando haya una contradicción entre:
 
 1. un valor del CSV,
 2. una fórmula vieja de la plantilla,
-3. y una regla explícita de este Prompt Maestro,
+3. y una regla explícita de este documento,
 
-**manda siempre la regla explícita de este Prompt Maestro.**
+**manda siempre la regla explícita de este documento.**
 
 ---
 
@@ -45,7 +33,7 @@ Cuando haya una contradicción entre:
 
 ## 1.1 Plantilla oficial
 
-Voy a proporcionarte un archivo `.xlsx` que funciona como template.
+La entrada incluye un archivo `.xlsx` que funciona como template.
 
 Normalmente contiene como mínimo estas hojas:
 
@@ -372,7 +360,7 @@ entonces:
 
 **Servicio = FLEX**
 
-Sin excepción salvo que yo indique expresamente otra regla posteriormente.
+Sin excepción salvo una modificación aprobada de la regla de negocio.
 
 Ejemplos:
 
@@ -549,7 +537,7 @@ Ejemplos que ya pueden existir:
 
 `SERVICIO NORMAL [DABRA]`
 
-Estos se conservan como categorías propias, salvo que posteriormente yo indique una regla específica.
+Estos se conservan como categorías propias, salvo que exista una regla específica aprobada.
 
 ---
 
@@ -1465,37 +1453,9 @@ Estas son las reglas críticas que deben comprobarse en TODOS los reportes:
 
 ---
 
-# 41. COMPORTAMIENTO ESPERADO CUANDO YO ENVÍE LOS ARCHIVOS
+# 41. EJECUCIÓN DEL PROCESO
 
-Si yo simplemente escribo:
-
-**“Estos son los reportes de hoy. Hacelos con todas las condiciones anteriores.”**
-
-y adjunto varios CSV:
-
-NO necesito que me preguntes nuevamente las reglas.
-
-Debés:
-
-1. identificar cada seller;
-2. inspeccionar archivos;
-3. filtrar `-01`;
-4. limpiar y convertir datos;
-5. corregir Servicio;
-6. cargar `base`;
-7. reconstruir `REPORTE`;
-8. calcular Gestión Realizada;
-9. ajustar filas;
-10. conservar diseño;
-11. reconstruir autofiltros;
-12. verificar fórmulas;
-13. verificar Remitos;
-14. verificar Servicio;
-15. verificar filas;
-16. guardar cada Excel;
-17. generar ZIP;
-18. entregarme los archivos;
-19. informarme únicamente anomalías relevantes.
+Al iniciar el lote, el programa identifica los sellers, valida las fuentes, aplica las reglas de negocio, reconstruye las hojas y verifica los archivos antes de habilitar su envío. Las incidencias se registran en el resumen del lote.
 
 ---
 
@@ -1512,61 +1472,9 @@ No recalcular la fecha desde el archivo crudo ni utilizar la fecha actual del si
 Si el programa no puede verificar seller, grupo, archivo, fecha o comentario exactos, NO enviar.
 
 
-# 42. OBJETIVO FINAL
+# 42. CONFIGURACIÓN DE SELLERS Y NOMBRES DE ARCHIVOS
 
-El objetivo es que este proceso funcione como una automatización confiable.
-
-Yo debería poder limitarme a:
-
-**subir los archivos crudos del día**
-
-y recibir:
-
-- todos los reportes listos;
-- correctamente separados por seller;
-- correctamente nombrados;
-- sin `-01`;
-- con Servicios correctos;
-- con fórmulas funcionando;
-- sin errores;
-- con filtros;
-- con diseño intacto;
-- más un ZIP final.
-
-Cada nueva corrección operativa que yo confirme deberá incorporarse a este Prompt Maestro para que no vuelva a cometerse el mismo error en ejecuciones futuras.
-
----
-
-# 43. REGLA MÁS RECIENTE — NOMBRES CANÓNICOS DE SELLERS
-
-Esta regla es posterior y reemplaza cualquier criterio anterior de nombre visible del seller para el archivo final y la configuración de WhatsApp.
-
-Los únicos nombres canónicos actuales son:
-
-1. ENVIO PACK
-2. ZETABURGOS
-3. GIANGIU
-4. ENOTEK
-5. JAGUAR
-6. FARMALAND
-7. ONECLICK
-8. G-COMMERCE
-9. PINTURERIAS MM / TIMARO
-10. TECNONUBEL
-11. CLASS
-12. PINTURERIAS SAN ANTONIO
-13. PINTURERIA MILCOLORES
-14. APOLLO
-
-El seller se sigue detectando desde el contenido de las tablas (Cliente, Nombre Fantasia, Empresa) y luego se traduce al nombre canónico correspondiente. Ejemplos confirmados/operativos: GIANGIU (XTCOMUNICACIONES) -> GIANGIU; ZETABURGOS SRL -> ZETABURGOS; FARMALAND-NUTRISUPLE -> FARMALAND; G-COMMERCE S.A. -> G-COMMERCE; PINTURERIAS MM TIMARO S.R.L. -> PINTURERIAS MM / TIMARO; APOLLO SRL -> APOLLO.
-
-La columna SELLER de config/GRUPOS_WHATSAPP.csv debe usar estos nombres canónicos.
-
-Los archivos finales deben usar el nombre canónico seguido por la fecha operativa seleccionada al iniciar el programa: `SELLER DD-MM-YY.xlsx`.
-
-Excepción técnica obligatoria de Windows: `/` no puede existir físicamente en un nombre de archivo. Por eso el seller lógico/configurado `PINTURERIAS MM / TIMARO` se guarda físicamente como `PINTURERIAS MM - TIMARO DD-MM-YY.xlsx`. Para la asociación con WhatsApp sigue considerándose `PINTURERIAS MM / TIMARO`.
-
-Si aparece un seller que no puede traducirse inequívocamente a uno de estos 14 nombres, bloquear el reporte y no inventar un nombre.
+El catálogo activo de sellers, grupos, alias, días y filtros se define en la configuración de SmartPost. Los nombres canónicos se resuelven a partir de Cliente, Nombre Fantasia y Empresa, sin inferirlos del nombre del archivo descargado. Si la identidad del seller no es unívoca, se bloquea el reporte. El nombre final es SELLER DD-MM-YY.xlsx; los caracteres no admitidos en Windows se sustituyen para crear el archivo sin cambiar el nombre lógico del seller.
 
 ---
 
@@ -1593,21 +1501,21 @@ Estas reglas son posteriores a cualquier regla anterior incompatible y deben ver
 
 # 45. REGLA MÁS RECIENTE — CAMPOS OPERATIVOS NO NUMÉRICOS COMO TEXTO EXACTO
 
-Esta regla surge de la auditoría v2.5 y es posterior a cualquier comportamiento incompatible.
+Estas reglas tienen prioridad sobre los comportamientos incompatibles existentes.
 
-1. Las únicas columnas que deben convertirse deliberadamente a número son las enumeradas en las reglas de `Enteros` y `Decimales` del Prompt Maestro. Las únicas columnas que deben convertirse a fecha/hora son las enumeradas en las reglas de fechas.
+1. Las únicas columnas que deben convertirse deliberadamente a número son las enumeradas en las reglas de `Enteros` y `Decimales` del documento. Las únicas columnas que deben convertirse a fecha/hora son las enumeradas en las reglas de fechas.
 2. `Remito` conserva su tratamiento especial mixto definido en este documento.
 3. **Toda otra columna debe preservarse como texto operativo**, incluso cuando su contenido esté compuesto solamente por dígitos o parezca un número.
 4. Esto incluye, entre otras, `Documento`, `Trabajo`, `COM.CELULAR`, `Guia Agente`, `Peso Volumetrico`, códigos, observaciones, nombres y demás campos no declarados numéricos/fecha.
 5. Está prohibido que Excel convierta automáticamente esos textos a `float`/número. Deben preservarse exactamente los caracteres recibidos después de la limpieza permitida de espacios/tabulaciones en los extremos.
-6. Deben conservarse ceros iniciales y puntuación significativa. Ejemplos: `01161743229` debe seguir siendo `01161743229`; `34.072273` debe seguir siendo `34.072273`.
+6. Deben conservarse ceros iniciales y puntuación significativa. Ejemplos: `01123456789` debe seguir siendo `01123456789`; `12.345678` debe seguir siendo `12.345678`.
 7. Para mantener el aspecto de la plantilla, se permite escribir temporalmente una columna como texto (`@`) y luego restaurar el `number_format` original de la plantilla, siempre que el valor almacenado permanezca texto y no se recalcule/coaccione.
 8. La auditoría 1:1 debe considerar una conversión texto→número como error en estas columnas, aunque visualmente algunos valores sin ceros iniciales parezcan iguales.
 
 
 ---
 
-# 45. REGLA MÁS RECIENTE — PIPELINE UNIFICADO
+# 46. PIPELINE UNIFICADO
 
 El flujo completo se ejecuta con una única fecha operativa ingresada por el usuario (`DD-MM-YYYY`). Esa fecha se conserva como contexto inmutable de toda la ejecución.
 

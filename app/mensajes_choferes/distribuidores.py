@@ -4,6 +4,7 @@ import logging
 import re
 
 from playwright.async_api import async_playwright
+from app.core.runtime_paths import chromium_options
 from app.core.config import epresis_settings, resolve_path
 from app.descarga.auth import ensure_authenticated, extract_csrf_token
 from app.busqueda_guias.service import (_extract_distributor_rows, _extract_distributor_phone, _first,
@@ -24,7 +25,7 @@ async def buscar_distribuidores(cfg, consulta):
     async with async_playwright() as p:
         profile = resolve_path(cfg, 'epresis_profile')
         profile.mkdir(parents=True, exist_ok=True)
-        context = await p.chromium.launch_persistent_context(user_data_dir=str(profile),
+        context = await p.chromium.launch_persistent_context(**chromium_options(), user_data_dir=str(profile),
             headless=bool(settings.get('headless', True)), accept_downloads=True)
         try:
             page = context.pages[0] if context.pages else await context.new_page()

@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
+from app.core.runtime_paths import chromium_options
 from app.etiquetas.preparacion import observaciones_para_etiqueta, preparar_remitos
 from app.etiquetas.resultado import GuardadoSinConfirmar, guia_guardada
 
@@ -566,7 +567,7 @@ async def crear_etiquetas(cfg, pedidos, carpeta, on_status=lambda _message: None
     creados_en_lote = set()
     async with async_playwright() as p:
         profile = resolve_path(cfg, 'epresis_profile'); profile.mkdir(parents=True, exist_ok=True)
-        context = await p.chromium.launch_persistent_context(user_data_dir=str(profile),
+        context = await p.chromium.launch_persistent_context(**chromium_options(), user_data_dir=str(profile),
             headless=bool(settings.get('headless', True)), accept_downloads=True, device_scale_factor=2)
         try:
             page = context.pages[0] if context.pages else await context.new_page()

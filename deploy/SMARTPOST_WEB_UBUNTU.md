@@ -4,7 +4,7 @@ La API escucha únicamente en `127.0.0.1:8787`. Tailscale Serve la publica por H
 
 ## Requisitos
 - Ubuntu 24.04 LTS.
-- ZIP completo de SmartPost v2.7.0 en `/tmp/smartpost.zip`.
+- ZIP del código fuente de la versión actual en `/tmp/smartpost.zip`.
 - Cuenta Tailscale.
 
 ## Instalación base
@@ -18,7 +18,7 @@ sudo unzip -o /tmp/smartpost.zip -d /opt/smartpost
 sudo python3 -m venv /opt/smartpost/.venv
 sudo /opt/smartpost/.venv/bin/pip install -U pip
 sudo /opt/smartpost/.venv/bin/pip install -r /opt/smartpost/requirements-web.txt
-sudo env PLAYWRIGHT_BROWSERS_PATH=/opt/smartpost-playwright /opt/smartpost/.venv/bin/playwright install --with-deps chromium
+sudo env PLAYWRIGHT_BROWSERS_PATH=/opt/smartpost-playwright /opt/smartpost/.venv/bin/playwright install --with-deps --only-shell chromium
 sudo chown -R smartpost:smartpost /opt/smartpost /var/lib/smartpost /opt/smartpost-playwright
 ```
 

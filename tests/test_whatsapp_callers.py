@@ -69,7 +69,7 @@ def test_closed_bridge_retries_read_only_request(monkeypatch):
     recovered = SimpleNamespace(call=AsyncMock(return_value={'estado': 'vinculado'}))
     engine._client = AsyncMock(side_effect=[broken, recovered])
     closed = []
-    monkeypatch.setattr(module, 'cerrar_puente', lambda: closed.append(True))
+    monkeypatch.setattr(module, 'cerrar_puente', lambda expected=None: closed.append(expected is broken))
     assert asyncio.run(engine._call('session.status')) == {'estado': 'vinculado'}
     assert closed == [True]
 

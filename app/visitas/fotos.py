@@ -13,6 +13,7 @@ from app.busqueda_guias.service import (
     _details_from_row, _photo_from_payload, _scrape_labeled_values, _merge_show,
 )
 from app.cambio_estado.service import _find_rows
+from app.core.runtime_paths import chromium_options
 from app.core.config import epresis_settings, resolve_path
 from app.descarga.auth import ensure_authenticated, extract_csrf_token, navigate_to_guide_search
 from app.descarga.epresis_api import EpresisAPI
@@ -229,7 +230,7 @@ async def search_visit_photos(cfg: dict, logger, *, date: str | None = None, pro
     async with async_playwright() as p:
         profile = resolve_path(cfg, 'epresis_profile')
         profile.mkdir(parents=True, exist_ok=True)
-        context = await p.chromium.launch_persistent_context(user_data_dir=str(profile), headless=bool(settings.get('headless', True)), accept_downloads=False)
+        context = await p.chromium.launch_persistent_context(**chromium_options(), user_data_dir=str(profile), headless=bool(settings.get('headless', True)), accept_downloads=False)
         try:
             page = context.pages[0] if context.pages else await context.new_page()
             await ensure_authenticated(page, settings, logger)

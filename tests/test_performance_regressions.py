@@ -128,6 +128,33 @@ def test_cached_defaults_never_share_mutable_data_between_callers():
     assert _parse_defaults(text)=={'settings':{'nested':['a','b']}}
 
 
+def test_rules_upgrade_preserves_personalized_configuration(tmp_path, monkeypatch):
+    import yaml
+    from app.core import config
+    defaults = yaml.safe_load(config.DEFAULT_CONFIG_PATH.read_text(encoding='utf-8'))
+    before = config._deep_merge(defaults, {
+        'paths': {'prompt': 'assets/PROMPT_MAESTRO.md', 'epresis_profile': 'private/epresis'},
+        'app': {'prompt_sha256': config._OLD_RULES_HASH, 'first_run_complete': True},
+        'whatsapp': {'engine': 'playwright'},
+        'sellers': [dict(defaults['sellers'][0], whatsapp_group='Grupo personalizado')],
+    })
+    user = tmp_path / 'config.yaml'
+    user.write_text(yaml.safe_dump(before), encoding='utf8')
+    monkeypatch.setattr(config, 'ensure_user_config', lambda: user)
+    result = config.load_config()
+    assert result['paths']['prompt'] == defaults['paths']['prompt']
+    assert result['app']['prompt_sha256'] == defaults['app']['prompt_sha256']
+    assert result['paths']['epresis_profile'] == 'private/epresis'
+    assert result['whatsapp']['engine'] == 'playwright'
+    assert result['sellers'][0]['whatsapp_group'] == 'Grupo personalizado'
+    result['sellers'][0]['whatsapp_group'] = 'Cambio sin guardar'
+    assert config.load_config()['sellers'][0]['whatsapp_group'] == 'Grupo personalizado'
+    custom = config._deep_merge(before, {'app': {'prompt_sha256': 'custom'}})
+    config.migrate_builtin_rules(custom, defaults)
+    assert custom['paths']['prompt'] == 'assets/PROMPT_MAESTRO.md'
+    assert custom['app']['prompt_sha256'] == 'custom'
+
+
 @pytest.mark.parametrize('size', [0, 1, 37, 210])
 def test_xlsx_all_parts_equal_to_previous_engine(tmp_path, size):
     import importlib.util

@@ -2,7 +2,7 @@ name: Verify web container
 on:
   push:
     branches: [main]
-    paths: ['Dockerfile', '.dockerignore', 'requirements-web.txt', 'app/web/**', 'app/denuncias/**', 'app/procesamiento/**', '.github/workflows/verify-web-container.yml']
+    paths: ['Dockerfile', '.dockerignore', 'requirements-web.txt', 'config.default.yaml', 'assets/**', 'app/**', 'web_server.py', '.github/workflows/verify-web-container.yml']
   workflow_dispatch:
 permissions:
   contents: read

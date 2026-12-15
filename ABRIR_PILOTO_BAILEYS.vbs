@@ -8,8 +8,8 @@ shell.Environment("Process")("SMARTPOST_PILOT_SOURCE_DIR") = shell.ExpandEnviron
 shell.Environment("Process")("SMARTPOST_DATA_DIR") = shell.ExpandEnvironmentStrings("%LOCALAPPDATA%") & "\SmartPost-Baileys-Piloto"
 shell.Environment("Process")("SMARTPOST_WA_PILOT") = "1"
 shell.Environment("Process")("SMARTPOST_WA_TEST_ONLY") = "0"
-If Not fs.FileExists(root & "\build\node-wa\node-v26.13.1-win-x64\node.exe") Then
-    MsgBox "Extrae el ZIP completo en la carpeta de SmartPost para incluir Node.", vbExclamation, "Piloto Baileys"
+If Not fs.FolderExists(root & "\whatsapp_bridge\node_modules\baileys") Then
+    MsgBox "Prepara las dependencias de WhatsApp antes de abrir el piloto.", vbExclamation, "Piloto Baileys"
     WScript.Quit 1
 End If
 pythonw = ""

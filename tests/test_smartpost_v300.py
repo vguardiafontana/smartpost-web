@@ -10,7 +10,7 @@ import pytest
 from app.visitas import fotos
 from app.delivery import chat_archive, unarchive_all
 from app.cambio_estado_v2 import service
-from app.reportes.excel_report import _cap_row_heights
+from app.reportes.portable_report import write_report_portable, MAX_BASE_ROW_HEIGHT, MAX_REPORT_ROW_HEIGHT
 
 
 @pytest.mark.parametrize('state,photos,expected', [(127, 0, 'No'), (127, 1, 'Sí'), (119, 1, 'No'), (119, 2, 'Sí'), (183, 1, 'No'), (183, 2, 'No'), (183, 3, 'Sí')])
@@ -85,33 +85,25 @@ def test_exact_distributor_profiles_are_looked_up_once_per_code(monkeypatch):
     assert all(row[2]['id'] == '2510' for row in result)
 
 
-class Sheet:
-    def __init__(self, heights): self.heights = heights[:]; self.reads = self.writes = self.autofits = 0
-    def Rows(self, spec):
-        first, last = map(int, str(spec).split(':')) if ':' in str(spec) else (int(spec), int(spec))
-        sheet = self
-        class Range:
-            def AutoFit(self): sheet.autofits += 1
-            @property
-            def RowHeight(self):
-                sheet.reads += 1
-                values = set(sheet.heights[first - 1:last])
-                return next(iter(values)) if len(values) == 1 else None
-            @RowHeight.setter
-            def RowHeight(self, value):
-                sheet.writes += 1
-                sheet.heights[first - 1:last] = [value] * (last - first + 1)
-        return Range()
-
-
-@pytest.mark.parametrize('heights', [[15.0] * 1000, [80.0] * 1000, [15., 90., 40., 100., 60., 14.], [15., 90.] * 500])
-def test_bulk_row_height_optimization_keeps_all_existing_heights(heights):
-    sheet = Sheet(heights)
-    _cap_row_heights(sheet, 1, len(heights), 60.)
-    assert sheet.heights == [min(h, 60.) for h in heights]
-    assert sheet.autofits == 1
-    if len(set(heights)) == 1: assert sheet.reads == 1
-    else: assert sheet.reads <= len(heights) + (len(heights) + 63) // 64 + 1
+def test_row_heights_are_capped_without_excel(tmp_path):
+    from openpyxl import load_workbook
+    from app.procesamiento.rules import EXPECTED_HEADERS
+    template = Path(__file__).resolve().parents[1] / 'assets/TEMPLATE_REPORTE.xlsx'
+    local = tmp_path / 'template.xlsx'
+    wb = load_workbook(template)
+    for sheet in ('base', 'REPORTE'):
+        wb[sheet].row_dimensions[2].height = 110
+    wb.save(local)
+    rows = [dict.fromkeys(EXPECTED_HEADERS) for _ in range(12)]
+    output = tmp_path / 'report.xlsx'
+    write_report_portable(local, output, rows, 'PRUEBA', {})
+    result = load_workbook(output)
+    try:
+        for number in range(2, len(rows) + 2):
+            assert result['base'].row_dimensions[number].height <= MAX_BASE_ROW_HEIGHT
+            assert result['REPORTE'].row_dimensions[number].height <= MAX_REPORT_ROW_HEIGHT
+    finally:
+        result.close()
 
 
 def test_desktop_modules_navigation_icon_and_silent_launch(tmp_path, monkeypatch):

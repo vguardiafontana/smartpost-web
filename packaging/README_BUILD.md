@@ -2,11 +2,11 @@
 
 ## Publicación automática
 
-Los cambios de Desktop en main activan `.github/workflows/build-installer.yml`. GitHub construye un instalador con Python, bibliotecas, Chromium y su driver, ejecuta las pruebas y prueba una instalación limpia. Sólo después publica `SmartPost_Instalador.exe` en un Release. Los cambios exclusivos de `app/web/` no activan una nueva entrega de Desktop.
+Los cambios de Desktop en main activan `.github/workflows/build-installer.yml`. GitHub construye un instalador con Python, bibliotecas, Chromium y su driver compartido por Baileys, ejecuta las pruebas y prueba una instalación limpia. Sólo después publica `SmartPost_Instalador.exe` en un Release. Los cambios exclusivos de `app/web/` no activan una nueva entrega de Desktop.
 
 Enlace fijo: https://github.com/vguardiafontana/smartpost-web/releases/latest
 
-La versión del instalador concatena la versión base de `SmartPost.iss` y el número de compilación de GitHub, por ejemplo `2.9.7.1`. Una ejecución fallida conserva el último Release válido. Se publican además el SHA-256 y el resultado de la prueba del ejecutable instalado.
+La versión del instalador concatena la versión base de `SmartPost.iss` y el número de compilación de GitHub, por ejemplo `3.1.0.39`. Una ejecución fallida conserva el último Release válido. Se publican además el SHA-256 y el resultado de la prueba del ejecutable instalado.
 
 El repositorio y las descargas son públicos; no hace falta iniciar sesión. La PC de uso no requiere Python, Microsoft Excel ni descargas de paquetes. En una PC nueva se configura Epresis y se vincula WhatsApp desde la aplicación.
 
@@ -37,7 +37,7 @@ Salida esperada:
 
 `dist-installer\SmartPost_Instalador.exe`
 
-El Chromium de Playwright se descarga durante el build a `build\playwright-browsers` y luego se incluye dentro de la aplicación. La PC del usuario final no ejecuta `playwright install`.
+El Chromium de Playwright se descarga durante el build a `build\playwright-browsers`. En Windows se usa una única revisión del navegador completo tanto en modo visible como en segundo plano. El puente Baileys reutiliza el Node.js que incluye Playwright; el empaquetado verifica su versión. La PC del usuario final no ejecuta `playwright install`.
 
 ## Firma opcional
 

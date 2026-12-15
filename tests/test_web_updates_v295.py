@@ -106,9 +106,8 @@ def test_guide_cache_is_per_run_and_does_not_leak_mutable_results():
     asyncio.run(run())
 
 
-def test_linux_ignores_invalid_distributor_export_without_excel_com(monkeypatch):
+def test_ignores_invalid_distributor_export_without_excel():
     from app.busqueda_guias import service
-    monkeypatch.setattr(service, 'sys', SimpleNamespace(platform='linux'))
     response = SimpleNamespace(ok=True, body=AsyncMock(return_value=b'no es un XLS'))
     request = SimpleNamespace(post=AsyncMock(return_value=response))
     page = SimpleNamespace(goto=AsyncMock(), locator=lambda _: SimpleNamespace(count=AsyncMock(return_value=0)))

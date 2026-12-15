@@ -54,9 +54,9 @@ export async function send(socket, method, args, destination, event, messages, t
   const closed = ({ connection }) => { if (connection === 'close') confirm('CONNECTION_CLOSED'); };
   // Baileys procesa internamente los ACK de error, pero no siempre publica
   // messages.update al recibir el ACK positivo del servidor.
-  const serverAck = ({ attrs }) => {
+  const serverAck = ({ attrs, content }) => {
     if (attrs?.id !== id || !destinations.has(jidNormalizedUser(attrs.from))) return;
-    confirm(attrs.error ? 'SEND_ERROR' : 'sent');
+    confirm(attrs.error || (Array.isArray(content) && content.some(node => node?.tag === 'error')) ? 'SEND_ERROR' : 'sent');
   };
   socket.ev.on('messages.update', receive);
   socket.ev.on('message-receipt.update', receipt);

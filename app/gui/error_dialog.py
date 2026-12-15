@@ -15,7 +15,7 @@ def friendly_error(detail: str) -> str:
         return "WhatsApp Web no está vinculado. Usá el botón “Vincular WhatsApp” y escaneá el código QR."
     if "credencial" in d or "usuario" in d and "epresis" in d:
         return "No se pudo iniciar sesión en Epresis. Revisá el usuario y la contraseña en Configuración."
-    if "template_reporte" in d or "prompt_maestro" in d:
+    if "template_reporte" in d or "reglas de reportes" in d or "prompt_maestro" in d:
         return "Los archivos internos del reporte no coinciden con la versión esperada. Reinstalá SmartPost o contactá al responsable técnico."
     return "SmartPost no pudo completar el proceso. Podés ver el detalle técnico para identificar el paso que falló."
 

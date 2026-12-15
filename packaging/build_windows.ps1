@@ -1,6 +1,6 @@
 param(
     [string]$PythonExecutable = "python",
-    [string]$Version = "3.0.1"
+    [string]$Version = "3.1.0"
 )
 $ErrorActionPreference = "Stop"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
@@ -59,7 +59,7 @@ Invoke-Checked $Python -m pip install -r (Join-Path $Root "packaging\requirement
 $BrowserDir = Join-Path $Root "build\playwright-browsers"
 New-Item -ItemType Directory -Force -Path $BrowserDir | Out-Null
 $env:PLAYWRIGHT_BROWSERS_PATH = $BrowserDir
-Invoke-Checked $Python -m playwright install chromium
+Invoke-Checked $Python -m playwright install --no-shell chromium
 
 # Verificación previa: el paquete de Playwright instalado debe contener su driver Node.
 $PlaywrightNode = & $Python -c "import pathlib, playwright; p=pathlib.Path(playwright.__file__).resolve().parent/'driver'/'node.exe'; print(p); raise SystemExit(0 if p.exists() else 2)"
@@ -67,6 +67,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "La instalación de Playwright del entorno de build no contiene driver\node.exe. Reinstalá dependencias antes de empaquetar."
 }
 Write-Host "Playwright Node fuente OK -> $PlaywrightNode"
+if ((& $PlaywrightNode --version) -ne 'v26.15.0') { throw 'La versión de Node de Playwright no coincide con el puente de WhatsApp.' }
 
 # Tests que no requieren sesión real de Epresis/WhatsApp.
 $env:SMARTPOST_DATA_DIR = Join-Path $Root "build\test-data"

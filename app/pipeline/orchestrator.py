@@ -14,6 +14,7 @@ from app.core.output_folders import report_batch_dir
 from app.core.state import StateDB
 from app.core.utils import zip_files
 from app.descarga.service import download_all
+from app.descarga.session import ReportSession
 from app.procesamiento.processor import process_batch
 from app.delivery.report_delivery import send_reports
 from app.visitas.excel import convert_visits_csv_to_xlsx
@@ -67,6 +68,11 @@ def _write_run_summary(cfg: dict, run: RunContext, payload: dict) -> None:
 
 
 def run_pipeline(cfg: dict, run: RunContext, state: StateDB, logger, visible_epresis: bool = False, progress_callback=None) -> int:
+    return asyncio.run(_run_pipeline(cfg, run, state, logger, visible_epresis, progress_callback))
+
+
+async def _run_pipeline(cfg: dict, run: RunContext, state: StateDB, logger, visible_epresis=False, progress_callback=None) -> int:
+    session = ReportSession(cfg, logger, visible_epresis)
     started = time.perf_counter()
 
     def emit(stage: str, stage_status: str, **payload):
@@ -91,7 +97,7 @@ def run_pipeline(cfg: dict, run: RunContext, state: StateDB, logger, visible_epr
 
         # 1) DESCARGA
         emit("epresis", "running")
-        results = {} if cfg.get('_sameday_only') else asyncio.run(download_all(cfg, run, state, logger, visible=visible_epresis))
+        results = {} if cfg.get('_sameday_only') else await download_all(cfg, run, state, logger, visible=visible_epresis, session=session)
         errors = {s: r.error for s, r in results.items() if r.status == "error"}
         no_data = sorted(s for s, r in results.items() if r.status == "no_data")
         downloaded = {s: r for s, r in results.items() if r.status == "downloaded"}
@@ -123,7 +129,7 @@ def run_pipeline(cfg: dict, run: RunContext, state: StateDB, logger, visible_epr
         visits_raw = None
         if options['visitas']:
             emit("visitas", "running")
-            visits_download = asyncio.run(download_visits(global_cfg, run, logger, visible=visible_epresis))
+            visits_download = await download_visits(global_cfg, run, logger, visible=visible_epresis, session=session)
             summary["visitas"] = {
                 "download_status": visits_download.status,
                 "rows_hint": visits_download.rows_hint,
@@ -153,7 +159,7 @@ def run_pipeline(cfg: dict, run: RunContext, state: StateDB, logger, visible_epr
         en_ruta_path = None
         en_ruta_raw = None
         if options['sameday']:
-            route = asyncio.run(download_visits(global_cfg, run, logger, visible=visible_epresis, en_ruta_sameday=True))
+            route = await download_visits(global_cfg, run, logger, visible=visible_epresis, en_ruta_sameday=True, session=session)
             summary["en_ruta_sameday"] = {"status": route.status, "error": route.error}
             if route.status == "error":
                 raise RuntimeError("SAMEDAY en ruta terminó con error: " + str(route.error))
@@ -170,8 +176,8 @@ def run_pipeline(cfg: dict, run: RunContext, state: StateDB, logger, visible_epr
         filtered_reports, filtered_raw, filter_status = [], [], []
         for item in enabled_filters:
             emit('visitas', 'running', message='Preparando ' + item['name'])
-            result = asyncio.run(download_visits(global_cfg, run, logger, visible=visible_epresis,
-                                                  state_ids_override=item['states'], report_key=item['id']))
+            result = await download_visits(global_cfg, run, logger, visible=visible_epresis,
+                                           state_ids_override=item['states'], report_key=item['id'], session=session)
             if result.status == 'error':
                 raise RuntimeError(item['name'] + ': ' + str(result.error))
             if result.status != 'downloaded':
@@ -190,9 +196,9 @@ def run_pipeline(cfg: dict, run: RunContext, state: StateDB, logger, visible_epr
             emit('visitas', 'ok', reportes_filtros=filter_status)
 
         # 4) WHATSAPP
+        await session.close()
         emit("whatsapp", "running")
-        send_results = asyncio.run(
-            send_reports(
+        send_results = await send_reports(
                 cfg=cfg,
                 report_map={s: Path(p) for s, p in reports.items()},
                 state=state,
@@ -201,7 +207,6 @@ def run_pipeline(cfg: dict, run: RunContext, state: StateDB, logger, visible_epr
                 visits_path=visits_path,
                 en_ruta_path=en_ruta_path,
                 **({'filtered_reports': filtered_reports} if filtered_reports else {}),
-            )
         )
         summary["whatsapp"] = send_results
         allowed = {"preview_only"} if run.dry_run else {"sent", "already_sent"}
@@ -270,3 +275,5 @@ def run_pipeline(cfg: dict, run: RunContext, state: StateDB, logger, visible_epr
         logger.error("Los temporales de diagnóstico quedan en: %s", run.work_dir)
         emit("pipeline", "error", error=str(exc), summary=summary)
         return 1
+    finally:
+        await session.close()

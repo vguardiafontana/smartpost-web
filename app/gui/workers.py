@@ -14,7 +14,6 @@ from app.reportes.desktop_sellers import apply_desktop_sellers
 from app.core.logging import setup_logging
 from app.core.models import RunContext
 from app.core.state import StateDB
-from app.pipeline.orchestrator import run_pipeline
 from app.reportes.filter_reports import report_run_config
 
 
@@ -58,6 +57,7 @@ class PipelineWorker(QObject):
             def progress(stage, status, payload):
                 self.stage.emit(stage, status, payload)
 
+            from app.pipeline.orchestrator import run_pipeline
             code = run_pipeline(cfg, ctx, state, logger, progress_callback=progress)
             summary_path = resolve_path(cfg, "logs") / f"run_summary_{run_id}.json"
             summary = {}

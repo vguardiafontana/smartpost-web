@@ -54,7 +54,7 @@ async def send_reports(cfg, report_map, state, run, logger, visits_path=None, en
                     logger.info("[WHATSAPP] %s: %s", seller, result["status"])
                 except Exception as exc:
                     code = getattr(exc, "code", None)
-                    if code in {"UNLINKED", "REPLACED", "RESTRICTED", "ENGINE_MISSING",
+                    if code in {"UNLINKED", "PAIRING_REQUIRED", "REPLACED", "RESTRICTED", "ENGINE_MISSING",
                                 "AUTH_STORAGE", "PILOT_ONLY", "VERSION_UNSUPPORTED", "WRONG_NODE"}:
                         session_failure = str(exc)
                     can_retry = exc.retryable if isinstance(exc, WhatsAppError) else wa.motor == "playwright"

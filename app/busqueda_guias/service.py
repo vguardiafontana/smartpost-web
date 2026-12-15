@@ -8,6 +8,7 @@ from typing import Any
 
 from playwright.async_api import async_playwright
 
+from app.core.runtime_paths import chromium_options
 from app.core.config import epresis_settings, resolve_path
 from app.descarga.epresis_api import EpresisAPI
 from app.core.async_utils import ordered_map
@@ -54,7 +55,7 @@ def _norm(value: str) -> str:
 
 
 def _excel_text(value: Any) -> str:
-    """Texto estable para valores leídos vía Excel COM (evita 1130029545.0)."""
+    """Texto estable para valores numéricos de planillas (evita 1130029545.0)."""
     if value is None:
         return ""
     if isinstance(value, bool):
@@ -1101,7 +1102,7 @@ async def search_shipments(cfg: dict, identifiers: list[str], logger, *, for_lab
     async with async_playwright() as p:
         profile = resolve_path(cfg, "epresis_profile")
         profile.mkdir(parents=True, exist_ok=True)
-        context = await p.chromium.launch_persistent_context(
+        context = await p.chromium.launch_persistent_context(**chromium_options(),
             user_data_dir=str(profile),
             headless=bool(settings.get("headless", True)),
             accept_downloads=True,
@@ -1122,6 +1123,12 @@ async def search_shipments(cfg: dict, identifiers: list[str], logger, *, for_lab
             resolved_inputs = await ordered_map(
                 identifiers, lambda value: _resolve_one(context, api, csrf, settings, arrival_url, str(value).strip(), logger)
             )
+            # Las consultas de grilla son independientes y de solo lectura.
+            # Compartir el resultado por guía evita releerla cuando aparece
+            # por varios identificadores, sin reutilizar una ficha equivocada.
+            guides = list(dict.fromkeys(str(item.retiro_id) for item in resolved_inputs
+                                        if not isinstance(item, BaseException) and getattr(item, 'retiro_id', None)))
+            guide_rows = dict(zip(guides, await ordered_map(guides, lambda guide: _filter_guide(api, guide))))
 
             for idx, value in enumerate(identifiers, start=1):
                 value = str(value).strip()
@@ -1139,7 +1146,10 @@ async def search_shipments(cfg: dict, identifiers: list[str], logger, *, for_lab
                     if guide in seen_guides:
                         continue
                     seen_guides.add(guide)
-                    row = await _filter_guide(api, guide) or {}
+                    row = guide_rows[guide]
+                    if isinstance(row, BaseException):
+                        raise row
+                    row = row or {}
                     details = _details_from_row(row, guide, for_labels=for_labels)
                     details["entrada"] = value
                     details["tipo_detectado"] = resolved.detected_type

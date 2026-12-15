@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import copy
 import re
-import shutil
 import zipfile
 from datetime import date, datetime
 from pathlib import Path
@@ -12,7 +11,7 @@ from openpyxl import load_workbook
 from openpyxl.formatting.rule import Rule
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.worksheet.table import Table
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import column_index_from_string, get_column_letter
 from openpyxl.utils.datetime import to_excel
 from xml.sax.saxutils import escape
 
@@ -91,12 +90,10 @@ def _excel_value(column: str, value: Any) -> Any:
     return value
 
 
-def _report_source_value(row: dict[str, Any], report_letter: str) -> Any:
-    src_letter = REPORT_MAP[report_letter]
-    idx = 0
-    for ch in src_letter:
-        idx = idx * 26 + (ord(ch) - 64)
-    return row.get(EXPECTED_HEADERS[idx - 1])
+_REPORT_SOURCE_HEADERS = {
+    letter: EXPECTED_HEADERS[column_index_from_string(source) - 1]
+    for letter, source in REPORT_MAP.items()
+}
 
 
 def write_report_portable(template_path: Path, output_path: Path, rows: list[dict[str, Any]], seller: str, audit: dict, *, cache_results=False) -> dict:
@@ -107,8 +104,7 @@ def write_report_portable(template_path: Path, output_path: Path, rows: list[dic
     to recalculate formulas when the file is opened.
     """
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(template_path, output_path)
-    wb = load_workbook(output_path, data_only=False)
+    wb = load_workbook(template_path, data_only=False)
     problems = _verify_template(wb)
     if problems:
         raise RuntimeError("Estructura de template no compatible: " + " | ".join(problems))
@@ -247,13 +243,11 @@ def _cache_report_values(path, sheet_number, rows, epoch):
     values = {}
     for index, row in enumerate(rows, start=2):
         for letter in 'ABCDEFGHIJKLMNOPQ':
-            value = management_result(row.get('Estado')) if letter == 'F' else _report_source_value(row, letter)
-            if letter != 'F':
-                # Use the same conversion as the base sheet for text identifiers.
-                col_idx = 0
-                for char in REPORT_MAP[letter]:
-                    col_idx = col_idx * 26 + ord(char) - 64
-                value = _excel_value(EXPECTED_HEADERS[col_idx - 1], value)
+            if letter == 'F':
+                value = management_result(row.get('Estado'))
+            else:
+                header = _REPORT_SOURCE_HEADERS[letter]
+                value = _excel_value(header, row.get(header))
             if isinstance(value, (datetime, date)):
                 value = to_excel(value, epoch)
             if isinstance(value, bool):

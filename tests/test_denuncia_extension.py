@@ -29,7 +29,9 @@ def test_transfer_is_local_authenticated_and_one_use():
 
 def test_extension_fills_only_identified_visible_fields_and_emits_events():
     from playwright.sync_api import sync_playwright
-    browser_path = Path(r'C:\Program Files\Google\Chrome\Application\chrome.exe')
+    import os
+    # This test loads fixture HTML and extension code, not a Chrome user profile.
+    browser_path = Path(os.environ.get('SMARTPOST_TEST_CHROMIUM') or r'C:\Program Files\Google\Chrome\Application\chrome.exe')
     if not browser_path.exists():
         pytest.skip('Chrome no está disponible para la prueba simulada')
     extension = Path('extension-denuncias')

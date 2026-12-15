@@ -4,7 +4,10 @@ from copy import deepcopy
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+import os
 import shutil
+from tempfile import NamedTemporaryFile
+from threading import RLock
 
 import yaml
 
@@ -13,6 +16,8 @@ from .runtime_paths import bundle_root, data_root, ensure_data_dirs, resource_pa
 PROJECT_ROOT = bundle_root()
 CONFIG_PATH = data_root() / "config.yaml"
 DEFAULT_CONFIG_PATH = resource_path("config.default.yaml")
+_config_lock = RLock()
+_OLD_RULES_HASH = '29f9fcc4d3ac37cf08a53da071a87a1b58c074b406bb8440dea04561d85c676c'
 
 
 class ConfigError(RuntimeError):
@@ -30,32 +35,57 @@ def ensure_user_config() -> Path:
 
 
 def load_config() -> dict[str, Any]:
-    path = ensure_user_config()
-    with path.open("r", encoding="utf-8") as f:
-        cfg = yaml.safe_load(f) or {}
-
-    # Forward-compatible configuration migration. New application versions may
-    # introduce sections/keys (for example VISITAS) while an installed user
-    # already has %APPDATA%\SmartPost\config.yaml from an older release. Merge
-    # missing defaults without overwriting any user customization.
-    if DEFAULT_CONFIG_PATH.exists():
-        with DEFAULT_CONFIG_PATH.open("r", encoding="utf-8") as f:
-            defaults = _parse_defaults(f.read())
-        merged = _deep_merge(defaults, cfg)
-        if merged != cfg:
-            cfg = merged
-            with path.open("w", encoding="utf-8", newline="\n") as f:
-                yaml.safe_dump(cfg, f, allow_unicode=True, sort_keys=False, width=120)
-    validate_config(cfg)
-    return cfg
+    with _config_lock:
+        path = ensure_user_config()
+        original = _parse_user_config(path.read_text(encoding='utf-8'))
+        if DEFAULT_CONFIG_PATH.exists():
+            defaults = _parse_defaults(DEFAULT_CONFIG_PATH.read_text(encoding='utf-8'))
+            cfg = _deep_merge(defaults, original)
+            migrate_builtin_rules(cfg, defaults)
+        else:
+            cfg = deepcopy(original)
+        validate_config(cfg)
+        if cfg != original:
+            _write_config(path, cfg)
+        return cfg
 
 
 @lru_cache(maxsize=1)
 def _parse_defaults(contents: str):
     # Sólo evita volver a interpretar el mismo recurso. El archivo se lee en
     # cada llamada: cambios incluso con igual fecha/tamaño se detectan. La
-    # configuración del usuario nunca se cachea y _deep_merge copia defaults.
+    # _deep_merge copia los datos antes de devolverlos.
     return yaml.safe_load(contents) or {}
+
+
+@lru_cache(maxsize=1)
+def _parse_user_config(contents: str):
+    # Cachear por contenido, no por mtime: no ignorar ediciones externas.
+    return yaml.safe_load(contents) or {}
+
+
+def migrate_builtin_rules(cfg, defaults):
+    """Actualizar únicamente el recurso original, sin tocar reglas personalizadas."""
+    if (cfg.get('paths', {}).get('prompt') == 'assets/PROMPT_MAESTRO.md'
+            and cfg.get('app', {}).get('prompt_sha256') == _OLD_RULES_HASH
+            and defaults.get('paths', {}).get('prompt') == 'assets/REGLAS_REPORTES.md'):
+        cfg['paths']['prompt'] = defaults['paths']['prompt']
+        cfg['app']['prompt_sha256'] = defaults['app']['prompt_sha256']
+
+
+def _write_config(path, cfg):
+    with NamedTemporaryFile(mode='w', encoding='utf-8', newline='\n', dir=path.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            yaml.safe_dump(cfg, handle, allow_unicode=True, sort_keys=False, width=120)
+        except BaseException:
+            handle.close()
+            temporary.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def _deep_merge(defaults: Any, current: Any) -> Any:
@@ -78,9 +108,8 @@ def _deep_merge(defaults: Any, current: Any) -> Any:
 
 def save_config(cfg: dict[str, Any]) -> None:
     validate_config(cfg)
-    path = ensure_user_config()
-    with path.open("w", encoding="utf-8", newline="\n") as f:
-        yaml.safe_dump(cfg, f, allow_unicode=True, sort_keys=False, width=120)
+    with _config_lock:
+        _write_config(ensure_user_config(), cfg)
 
 
 def resolve_path(cfg: dict[str, Any], key: str) -> Path:

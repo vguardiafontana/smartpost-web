@@ -1,13 +1,12 @@
 app:
-  version: 2.5.0-desktop
-  prompt_sha256: 29f9fcc4d3ac37cf08a53da071a87a1b58c074b406bb8440dea04561d85c676c
+  prompt_sha256: c1ca81d04a71621d18cf5a64b79b78f30726a62e7a2efbeb97394c581ec8f82b
   template_sha256: 9c26f469c7b0489cc6bc016b6864853d2ef2c1056ef3a7b8f52ce2a883b2277d
   archive_raw: true
   raw_retention_days: 30
   keep_failed_workdir: true
   first_run_complete: false
 paths:
-  prompt: assets/PROMPT_MAESTRO.md
+  prompt: assets/REGLAS_REPORTES.md
   template: assets/TEMPLATE_REPORTE.xlsx
   work: runtime/work
   logs: runtime/logs

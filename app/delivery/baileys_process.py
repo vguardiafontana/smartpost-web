@@ -3,14 +3,16 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import Future
+from datetime import datetime
 import json
 import os
 from pathlib import Path
 import subprocess
 import threading
 import uuid
+import re
 
-from app.core.runtime_paths import is_frozen, resource_path
+from app.core.runtime_paths import playwright_node_path, resource_path
 
 MAX_FRAME = 1024 * 1024
 
@@ -24,12 +26,9 @@ class BridgeError(RuntimeError):
 
 
 class Bridge:
-    def __init__(self, session_dir, *, fake=False, executable=None):
+    def __init__(self, session_dir, *, fake=False, executable=None, diagnostic_path=None):
         bundle = resource_path("whatsapp_bridge")
-        executable = executable or (
-            bundle / "node.exe" if is_frozen() else
-            resource_path("build/node-wa/node-v26.13.1-win-x64/node.exe")
-        )
+        executable = executable or playwright_node_path()
         if not Path(executable).is_file():
             raise BridgeError("ENGINE_MISSING")
         self._pending = {}
@@ -41,6 +40,7 @@ class Bridge:
         self._closed = False
         self.session_dir = Path(session_dir).resolve()
         self.fake = fake
+        self.diagnostic_path = Path(diagnostic_path) if diagnostic_path and not fake else None
         from app.delivery.gateway import file_lock
         self._lease = file_lock(self.session_dir.parent / (self.session_dir.name + ".node.lock"))
         self._lease.__enter__()
@@ -66,6 +66,9 @@ class Bridge:
                     break
                 if "event" in frame:
                     payload = frame["data"]
+                    if frame['event'] == 'session.diagnostic':
+                        self._record_diagnostic(payload)
+                        continue
                     key = (frame["event"], payload.get("attempt_id"))
                     with self._lock:
                         if frame["event"] == "session.status" and payload["estado"] != "esperando_qr":
@@ -92,6 +95,27 @@ class Bridge:
             for future in pending.values():
                 if future.set_running_or_notify_cancel():
                     future.set_exception(BridgeError("BRIDGE_CLOSED", "unknown"))
+
+    def _record_diagnostic(self, payload):
+        path = self.diagnostic_path
+        if path is None or not isinstance(payload, dict):
+            return
+        action = payload.get('action')
+        code = payload.get('status_code')
+        if not isinstance(action, str) or not re.fullmatch(r'[A-Z_]{1,40}', action):
+            return
+        if type(code) is not int:
+            code = None
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.exists() and path.stat().st_size >= 256 * 1024:
+                path.replace(path.with_suffix('.previous.log'))
+            with path.open('a', encoding='utf-8') as handle:
+                handle.write(json.dumps({'date': datetime.now().astimezone().isoformat(timespec='seconds'),
+                                         'action': action, 'status_code': code}) + '\n')
+        except OSError:
+            # El diagnóstico nunca puede cerrar la comunicación ni revelar datos de sesión.
+            pass
 
     def take_link_events(self, attempt):
         with self._lock:
@@ -134,7 +158,9 @@ class Bridge:
         return await self.call("hello", {
             "mode": "fake" if self.fake else "live",
             "session_dir": str(self.session_dir), "app_pid": os.getpid(),
-        }, timeout=15)
+        # First launch on a clean PC can be delayed by antivirus scanning the
+        # JavaScript and WASM files. A warm start still returns immediately.
+        }, timeout=75)
 
     def close(self):
         with self._close_lock:

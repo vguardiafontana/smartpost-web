@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
 from app.core.config import resolve_path
+from app.core.runtime_paths import chromium_options
 
 _profile_guard = threading.Lock()
 
@@ -40,10 +41,12 @@ async def profile_session(cfg: dict, *, visible: bool = True):
         acquired = True
         from playwright.async_api import async_playwright
         async with async_playwright() as playwright:
-            browser = getattr(playwright, str((cfg.get("whatsapp") or {}).get("browser") or "chromium"))
+            browser_name = str((cfg.get("whatsapp") or {}).get("browser") or "chromium")
+            browser = getattr(playwright, browser_name)
             context = await browser.launch_persistent_context(
                 user_data_dir=str(profile), headless=not visible,
                 viewport={"width": 1365, "height": 900},
+                **(chromium_options() if browser_name == 'chromium' else {}),
             )
             try:
                 yield context

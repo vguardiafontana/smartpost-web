@@ -18,6 +18,7 @@ from app.core.models import RunContext
 from app.core.state import StateDB
 from app.core.utils import sha256_file
 from app.descarga.service import download_all
+from app.descarga.session import ReportSession
 from app.procesamiento.io_sources import read_csv_file, rows_to_dicts
 from app.procesamiento.rules import (
     CRITICAL_HEADERS,
@@ -172,11 +173,15 @@ def _process_batch_portable(cfg: dict, run: RunContext, raw_files: list[Path], e
 
 
 def generate_reports_and_visits(selected_date: datetime, progress: Callable[[str, int, int], None] | None = None, requested_at: datetime | None = None) -> dict[str, Any]:
+    return asyncio.run(_generate_reports_and_visits(selected_date, progress, requested_at))
+
+
+async def _generate_reports_and_visits(selected_date, progress=None, requested_at=None):
     from app.web.report_sellers import apply_report_sellers, filter_options
     cfg = apply_report_sellers(load_config())
     options = filter_options(cfg)
     global_cfg = {**cfg, 'visitas': {**(cfg.get('visitas') or {}), 'enabled': True}}
-    run_id = selected_date.strftime("web_reportes_%Y%m%d_") + datetime.now().strftime("%H%M%S")
+    run_id = selected_date.strftime("web_reportes_%Y%m%d_") + datetime.now().strftime("%H%M%S_%f")
     work_dir = resolve_path(cfg, "work") / run_id
     run = RunContext(run_id=run_id, selected_date=selected_date, work_dir=work_dir, dry_run=False)
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -184,14 +189,40 @@ def generate_reports_and_visits(selected_date: datetime, progress: Callable[[str
     from app.core.logging import setup_logging
     logger = setup_logging(resolve_path(cfg, "logs"), run_id, False)
     artifacts: list[dict[str, Any]] = []
+    session = ReportSession(cfg, logger)
     try:
         if progress: progress("Descargando reportes de Epresis…", 1, 4)
-        results = asyncio.run(download_all(cfg, run, state, logger, visible=False))
+        results = await download_all(cfg, run, state, logger, visible=False, session=session)
         errors = {s: r.error for s, r in results.items() if r.status == "error"}
         downloaded = {s: r for s, r in results.items() if r.status == "downloaded"}
         no_data = sorted(s for s, r in results.items() if r.status == "no_data")
         if errors: raise RuntimeError("Epresis terminó con errores: " + "; ".join(f"{s}: {e}" for s, e in errors.items()))
         raw_files = [Path(r.local_file) for r in downloaded.values()]
+        # Keep Chromium only while retrieving data. Free the browser before
+        # allocating the XLSX workbooks, especially on the small web instance.
+        vd = route = None
+        custom_downloads = []
+        if options['visitas']:
+            if progress: progress('Descargando VISITAS…', 1, 4)
+            vd = await download_visits(global_cfg, run, logger, visible=False, session=session)
+            if vd.status == 'error':
+                raise RuntimeError('VISITAS terminó con error: ' + str(vd.error))
+        if options['sameday']:
+            if progress: progress('Descargando SAMEDAY en ruta…', 1, 4)
+            route = await download_visits(global_cfg, run, logger, visible=False, en_ruta_sameday=True, session=session)
+            if route.status == 'error':
+                raise RuntimeError('SAMEDAY en ruta terminó con error: ' + str(route.error))
+        for item in options.get('custom', []):
+            if not item.get('enabled', True):
+                continue
+            if progress: progress('Descargando ' + item['name'] + '…', 1, 4)
+            found = await download_visits(global_cfg, run, logger, visible=False,
+                                          state_ids_override=item['states'], report_key=item['id'], session=session)
+            if found.status == 'error':
+                raise RuntimeError(item['name'] + ': ' + str(found.error))
+            custom_downloads.append((item, found))
+        await session.close()
+
         if progress: progress("Generando archivos de clientes…", 2, 4)
         processed = _process_batch_portable(cfg, run, raw_files, set(downloaded), logger)
         if processed.get("blocked"):
@@ -204,10 +235,8 @@ def generate_reports_and_visits(selected_date: datetime, progress: Callable[[str
 
         if progress: progress("Generando VISITAS…", 3, 4)
         visits_status = "disabled"
-        if options['visitas']:
-            vd = asyncio.run(download_visits(global_cfg, run, logger, visible=False))
+        if vd is not None:
             visits_status = vd.status
-            if vd.status == "error": raise RuntimeError("VISITAS terminó con error: " + str(vd.error))
             if vd.status == "downloaded":
                 info = convert_visits_csv_to_xlsx_portable(cfg, run, Path(vd.local_file), logger)
                 vp = Path(info["path"])
@@ -215,10 +244,8 @@ def generate_reports_and_visits(selected_date: datetime, progress: Callable[[str
                 visits_status = "generated"
             elif vd.status == "no_data": visits_status = "no_data"
 
-        if options['sameday']:
+        if route is not None:
             if progress: progress("Generando SAMEDAY en ruta…", 3, 4)
-            route = asyncio.run(download_visits(global_cfg, run, logger, visible=False, en_ruta_sameday=True))
-            if route.status == "error": raise RuntimeError("SAMEDAY en ruta terminó con error: " + str(route.error))
             if route.status == "downloaded":
                 route_cfg = {**cfg, "visitas": {**(cfg.get("visitas") or {}), "filename": "SAMEDAY EN RUTA {date_short}.xlsx"}}
                 info = convert_visits_csv_to_xlsx_portable(route_cfg, run, Path(route.local_file), logger, sameday_only=True)
@@ -227,12 +254,8 @@ def generate_reports_and_visits(selected_date: datetime, progress: Callable[[str
                     artifacts.append({"kind": "en_ruta_sameday", "seller": "SAMEDAY EN RUTA", "path": str(vp), "filename": vp.name, "message": str((cfg.get("visitas") or {}).get("whatsapp_message", ""))})
 
         filter_no_data = []
-        for item in options.get('custom', []):
-            if not item.get('enabled', True): continue
+        for item, found in custom_downloads:
             if progress: progress('Generando ' + item['name'] + '…', 3, 4)
-            found = asyncio.run(download_visits(global_cfg, run, logger, visible=False,
-                                                  state_ids_override=item['states'], report_key=item['id']))
-            if found.status == 'error': raise RuntimeError(item['name'] + ': ' + str(found.error))
             if found.status != 'downloaded':
                 filter_no_data.append(item['name']); continue
             report_cfg = {**global_cfg, 'visitas': {**global_cfg['visitas'], 'filename': item['name'] + ' {date_short}.xlsx'}}
@@ -252,4 +275,5 @@ def generate_reports_and_visits(selected_date: datetime, progress: Callable[[str
         artifacts.append({"kind": "all", "seller": "TODOS", "path": str(bundle), "filename": bundle.name, "message": ""})
         return {"date": run.date_ddmmyyyy, "no_data": no_data, "filter_no_data": filter_no_data, "visitas_status": visits_status, "artifacts": artifacts}
     finally:
+        await session.close()
         state.close()

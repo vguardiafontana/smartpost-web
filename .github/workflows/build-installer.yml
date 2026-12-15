@@ -61,16 +61,33 @@ jobs:
         shell: pwsh
         run: |
           $destination = Join-Path $env:RUNNER_TEMP 'SmartPost-installed'
+          # Simular residuos de una versión anterior sin usar datos reales.
+          $obsolete = Join-Path $destination '_internal/playwright-browsers/chromium-1'
+          $oldBridge = Join-Path $destination '_internal/whatsapp_bridge'
+          New-Item -ItemType Directory -Path $obsolete,$oldBridge -Force | Out-Null
+          'old' | Set-Content (Join-Path $obsolete 'old.txt')
+          'old' | Set-Content (Join-Path $oldBridge 'node.exe')
+          $env:SMARTPOST_DATA_DIR = Join-Path $env:RUNNER_TEMP 'SmartPost-user-data'
+          New-Item -ItemType Directory -Force -Path $env:SMARTPOST_DATA_DIR | Out-Null
+          'preserve' | Set-Content (Join-Path $env:SMARTPOST_DATA_DIR 'sentinel.txt')
+          $installTimer = [System.Diagnostics.Stopwatch]::StartNew()
           $installer = Start-Process -FilePath dist-installer/SmartPost_Instalador.exe -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',('/DIR="'+$destination+'"')) -WindowStyle Hidden -PassThru
           if (-not $installer.WaitForExit(120000)) { $installer.Kill(); throw 'Installer timed out' }
           if ($installer.ExitCode -ne 0) { throw "Installer failed: $($installer.ExitCode)" }
+          $installTimer.Stop()
+          if (Test-Path -LiteralPath $obsolete) { throw 'Old Chromium was not removed' }
+          if (Test-Path -LiteralPath (Join-Path $oldBridge 'node.exe')) { throw 'Duplicate Node was not removed' }
+          if ((Get-Content (Join-Path $env:SMARTPOST_DATA_DIR 'sentinel.txt') -Raw).Trim() -ne 'preserve') { throw 'User data changed' }
           $report = Join-Path $env:RUNNER_TEMP 'installed-self-test.json'
           $app = Start-Process -FilePath (Join-Path $destination 'SmartPost.exe') -ArgumentList @('--self-test',('"'+$report+'"')) -WindowStyle Hidden -PassThru
           if (-not $app.WaitForExit(120000)) { $app.Kill(); throw 'Installed application timed out' }
           if ($app.ExitCode -ne 0 -or -not (Test-Path $report)) { throw 'Installed application failed its startup test' }
           $result = Get-Content $report -Raw | ConvertFrom-Json
           if (-not $result.ok) { throw $result.error }
-          Copy-Item $report dist-installer/installed-self-test.json
+          $result | Add-Member -NotePropertyName installer_bytes -NotePropertyValue (Get-Item dist-installer/SmartPost_Instalador.exe).Length
+          $result | Add-Member -NotePropertyName installed_bytes -NotePropertyValue ((Get-ChildItem -LiteralPath $destination -Recurse -File | Measure-Object Length -Sum).Sum)
+          $result | Add-Member -NotePropertyName install_seconds -NotePropertyValue ([math]::Round($installTimer.Elapsed.TotalSeconds,2))
+          $result | ConvertTo-Json -Depth 10 | Set-Content dist-installer/installed-self-test.json -Encoding utf8
           $hash = (Get-FileHash dist-installer/SmartPost_Instalador.exe -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  SmartPost_Instalador.exe" | Set-Content dist-installer/SHA256SUMS.txt
       - uses: actions/upload-artifact@v7
@@ -107,13 +124,23 @@ jobs:
           set -euo pipefail
           (cd release-assets && sha256sum --check SHA256SUMS.txt)
           python -c "import json; assert json.load(open('release-assets/installed-self-test.json'))['ok']"
+          python - <<'PY'
+          import os, re
+          from pathlib import Path
+          source = Path('CHANGELOG.md').read_text(encoding='utf-8')
+          base = os.environ['DESKTOP_VERSION'].rsplit('.', 1)[0]
+          entries = re.split(r'^## ', source, flags=re.M)[1:]
+          if not entries or not entries[0].startswith(base + ' '):
+              raise SystemExit(f'Falta la sección de changelog para {base}')
+          Path('release-notes.md').write_text(entries[0].split('\n', 1)[1].strip() + '\n', encoding='utf-8')
+          PY
           if gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft' > release-state.txt 2>/dev/null; then
             if [ "$(cat release-state.txt)" = false ]; then
               echo 'This verified release is already published.'
               exit 0
             fi
           else
-            gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --title "SmartPost Desktop $DESKTOP_VERSION" --notes-file packaging/RELEASE_NOTES.md --draft
+            gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --title "SmartPost Desktop $DESKTOP_VERSION" --notes-file release-notes.md --draft
           fi
           gh release upload "$RELEASE_TAG" release-assets/SmartPost_Instalador.exe release-assets/SHA256SUMS.txt release-assets/installed-self-test.json --clobber
           latest_tag=$(gh release view --json tagName --jq '.tagName' 2>/dev/null || true)

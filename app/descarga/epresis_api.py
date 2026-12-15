@@ -69,20 +69,32 @@ class EpresisAPI:
         return urljoin(self.base, path.lstrip("/"))
 
     async def _json_response(self, response, context: str):
-        if response.status in (401, 403, 419):
-            raise SessionExpired(f"Sesión/CSRF inválido en {context} (HTTP {response.status}).")
-        if response.status == 429:
-            raise RuntimeError(f"Rate limit de Epresis en {context} (HTTP 429).")
-        if not response.ok:
-            text = (await response.text())[:500]
-            raise RuntimeError(f"HTTP {response.status} en {context}: {text}")
         try:
-            return await response.json()
-        except Exception:
-            text = (await response.text())[:500]
-            if "login" in text.lower() and "password" in text.lower():
-                raise SessionExpired(f"Epresis devolvió login durante {context}.")
-            raise RuntimeError(f"Respuesta no JSON en {context}: {text}")
+            if response.status in (401, 403, 419):
+                raise SessionExpired(f"Sesión/CSRF inválido en {context} (HTTP {response.status}).")
+            if response.status == 429:
+                raise RuntimeError(f"Rate limit de Epresis en {context} (HTTP 429).")
+            if not response.ok:
+                text = (await response.text())[:500]
+                raise RuntimeError(f"HTTP {response.status} en {context}: {text}")
+            try:
+                return await response.json()
+            except Exception:
+                text = (await response.text())[:500]
+                if "login" in text.lower() and "password" in text.lower():
+                    raise SessionExpired(f"Epresis devolvió login durante {context}.")
+                raise RuntimeError(f"Respuesta no JSON en {context}: {text}")
+        finally:
+            await self._dispose_response(response)
+
+    @staticmethod
+    async def _dispose_response(response):
+        dispose = getattr(response, "dispose", None)
+        if dispose is not None:
+            try:
+                await dispose()
+            except Exception:
+                pass  # Cleanup never masks the original request result.
 
     async def search_clients(self, term: str) -> list[dict]:
         async with self.sem:
@@ -414,13 +426,14 @@ class EpresisAPI:
                 if response.status != 429:
                     return await self._json_response(response, context_name)
 
+                retry_after = self._retry_after_seconds(response)
+                await self._dispose_response(response)
                 if attempt >= max_retries:
                     raise RuntimeError(
                         f"Rate limit de Epresis en exportar Excel (HTTP 429) "
                         f"después de {max_retries + 1} intentos."
                     )
 
-                retry_after = self._retry_after_seconds(response)
                 exponential = min(max_delay, base_delay * (2 ** attempt))
                 delay = max(min_interval, retry_after or 0.0, exponential)
                 # Jitter pequeño para no volver exactamente en el mismo instante.
@@ -486,7 +499,7 @@ class EpresisAPI:
                         raise NoDataDetected(f"La búsqueda de {label} devuelve 0 registros; Epresis no generará archivo.")
                     if count is None:
                         self.logger.debug("No pude extraer cantidad de /guias/filter. Respuesta: %s", repr(filtered)[:4000])
-                except NoDataDetected:
+                except (NoDataDetected, SessionExpired):
                     raise
                 except Exception as e:
                     # Una comprobación auxiliar no debe romper un export que sí
@@ -544,15 +557,20 @@ class EpresisAPI:
                 headers={"Referer": self.referer},
                 timeout=self.settings["request_timeout_ms"],
             )
-        if response.status in (401, 403, 419):
-            raise SessionExpired(f"Sesión vencida al descargar {filename}.")
-        if not response.ok:
-            raise RuntimeError(f"Descarga HTTP {response.status}: {remote_url}")
-        body = await response.body()
+        try:
+            if response.status in (401, 403, 419):
+                raise SessionExpired(f"Sesión vencida al descargar {filename}.")
+            if not response.ok:
+                raise RuntimeError(f"Descarga HTTP {response.status}: {remote_url}")
+            body = await response.body()
+        finally:
+            await self._dispose_response(response)
         if not body:
             raise RuntimeError(f"Archivo vacío descargado: {filename}")
         head = body[:400].lstrip().lower()
         if head.startswith(b"<!doctype html") or head.startswith(b"<html"):
+            if '/login' in str(getattr(response, 'url', '')).lower():
+                raise SessionExpired(f"Sesión vencida al descargar {filename}.")
             raise RuntimeError(f"Epresis devolvió HTML en lugar del archivo: {filename}")
         destination.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(body)

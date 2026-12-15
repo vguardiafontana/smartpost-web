@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "SmartPost"
+NODE_VERSION = "26.15.0"  # Incluido en Playwright 1.66.0.
 
 
 def is_frozen() -> bool:
@@ -79,3 +80,17 @@ def configure_bundled_playwright() -> None:
         bundled_node = resource_path("playwright/driver/node.exe")
         if bundled_node.exists():
             os.environ["PLAYWRIGHT_NODEJS_PATH"] = str(bundled_node)
+
+
+def playwright_node_path() -> Path:
+    """Un solo runtime Node, compartido por Playwright y el puente de WhatsApp."""
+    name = 'node.exe' if os.name == 'nt' else 'node'
+    if is_frozen():
+        return resource_path(Path('playwright/driver') / name)
+    import playwright
+    return Path(playwright.__file__).resolve().parent / 'driver' / name
+
+
+def chromium_options() -> dict:
+    """Windows usa Chromium completo en ambos modos; Linux web usa el shell."""
+    return {'channel': 'chromium'} if os.name == 'nt' else {}

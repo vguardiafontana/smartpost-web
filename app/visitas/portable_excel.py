@@ -60,20 +60,22 @@ def convert_visits_csv_to_xlsx_portable(cfg: dict, run: RunContext, csv_path: Pa
     wb = Workbook()
     ws = wb.active
     ws.title = "VISITAS"
+    widths = [len(header) for header in headers]
+    bold = Font(bold=True)
     for cidx, header in enumerate(headers, start=1):
         cell = ws.cell(1, cidx, header)
-        cell.font = Font(bold=True)
+        cell.font = bold
         cell.number_format = "@"
     for ridx, row in enumerate(rows, start=2):
         for cidx, value in enumerate(row, start=1):
             cell = ws.cell(ridx, cidx, value)
             cell.data_type = 's'
             cell.number_format = "@"
+            widths[cidx - 1] = max(widths[cidx - 1], len(value))
     ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{len(rows) + 1}"
     ws.freeze_panes = "A2"
     # Approximate Excel AutoFit without coercing values; cap exactly as desktop.
-    for cidx in range(1, len(headers) + 1):
-        max_len = max([len(str(ws.cell(r, cidx).value or "")) for r in range(1, len(rows) + 2)] or [0])
+    for cidx, max_len in enumerate(widths, start=1):
         ws.column_dimensions[get_column_letter(cidx)].width = min(45, max(8, max_len + 2))
     wb.save(output)
     with zipfile.ZipFile(output, "r") as zf:

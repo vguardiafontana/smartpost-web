@@ -146,6 +146,7 @@ class MainWindow(QMainWindow):
         foot.setStyleSheet("color:#a5a7ba;font-size:11px;"); foot.setWordWrap(True)
         side.addWidget(foot)
         self.update_btn = QPushButton('Buscar actualizaciones')
+        self.update_btn.setStyleSheet('QPushButton { padding: 10px 4px; font-size: 11px; }')
         self.update_btn.clicked.connect(lambda: self._check_for_update(manual=True))
         side.addWidget(self.update_btn); outer.addWidget(sidebar)
         workspace = QWidget(); workspace.setObjectName("workspace")

@@ -11,6 +11,12 @@ def main() -> int:
     if len(sys.argv) == 3 and sys.argv[1] == "--self-test":
         from app.core.self_test import run_self_test
         return run_self_test(sys.argv[2])
+    if len(sys.argv) == 2 and sys.argv[1] == '--limpiar-componentes-antiguos':
+        from app.core.runtime_paths import is_frozen
+        if is_frozen():
+            from app.core.bundle_cleanup import clean_old_components
+            clean_old_components(Path(sys.executable).resolve().parent)
+        return 0
     if len(sys.argv) == 3 and sys.argv[1] == "--importar-configuracion-inicial":
         from app.core.config_transfer import seed_install
         from app.core.runtime_paths import data_root

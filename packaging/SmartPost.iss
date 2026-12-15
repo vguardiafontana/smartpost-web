@@ -1,6 +1,6 @@
 #define MyAppName "SmartPost"
 #ifndef MyAppVersion
-  #define MyAppVersion "3.0.1"
+  #define MyAppVersion "3.1.0"
 #endif
 #define MyAppPublisher "SmartPost"
 #define MyAppExeName "SmartPost.exe"
@@ -20,7 +20,7 @@ OutputDir=..\dist-installer
 OutputBaseFilename=SmartPost_Instalador
 SetupIconFile=..\assets\smartpost.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
-Compression=lzma2/normal
+Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
@@ -47,6 +47,11 @@ var
 begin
   if CurStep = ssPostInstall then
   begin
+    // Only after all new files have been installed. The executable verifies
+    // the manifest and restricts cleanup to its own obsolete binary folders.
+    if not Exec(ExpandConstant('{app}\SmartPost.exe'), '--limpiar-componentes-antiguos', '',
+      SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+      Log('No se pudieron retirar los componentes antiguos; se intentará en la próxima actualización.');
     SeedPath := ExpandConstant('{src}\SmartPost_Configuracion.json');
     if FileExists(SeedPath) then
     begin

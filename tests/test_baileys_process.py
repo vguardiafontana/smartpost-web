@@ -1,11 +1,10 @@
 import asyncio
-from pathlib import Path
-
 import pytest
 
 from app.delivery.baileys_process import Bridge, BridgeError
+from app.core.runtime_paths import NODE_VERSION, playwright_node_path
 
-NODE = Path("build/node-wa/node-v26.13.1-win-x64/node.exe")
+NODE = playwright_node_path()
 pytestmark = pytest.mark.skipif(not NODE.is_file(), reason="Falta preparar el Node fijado del piloto")
 
 
@@ -15,7 +14,7 @@ def test_bridge_fake_end_to_end(tmp_path, monkeypatch):
     async def workflow():
         bridge = Bridge(tmp_path / "auth", fake=True, executable=NODE.resolve())
         try:
-            assert (await bridge.hello())["node_version"] == "26.13.1"
+            assert (await bridge.hello())["node_version"] == NODE_VERSION
             assert (await bridge.call("session.status"))["estado"] == "sin_vincular"
             assert (await bridge.call("session.link", {"attempt_id": "prueba"}))["estado"] == "vinculado"
             dest = await bridge.call("destination.resolve", {"tipo": "propio", "valor": "", "rol": None})

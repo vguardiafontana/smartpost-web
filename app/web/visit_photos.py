@@ -17,13 +17,8 @@ PAGE_SIZE = 50
 BROWSER_BATCH_SIZE = 25
 
 
-class ReleasedResponseAPI(EpresisAPI):
-    async def _json_response(self, response, context):
-        try:
-            return await super()._json_response(response, context)
-        finally:
-            # Playwright retiene los cuerpos de APIResponse hasta dispose/close.
-            await response.dispose()
+# The shared API releases each response after processing.
+ReleasedResponseAPI = EpresisAPI
 
 
 async def skip_heavy_resources(route):

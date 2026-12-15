@@ -9,3 +9,13 @@ build/
 dist/
 dist-installer/
 .build-venv/
+
+# Configuración y perfiles locales
+SmartPost_Configuracion.json
+.env
+.env.*
+config.yaml
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+.test-*.png

@@ -9,6 +9,7 @@ from typing import Any
 
 from playwright.async_api import async_playwright
 
+from app.core.runtime_paths import chromium_options
 from app.core.config import epresis_settings, resolve_path
 from app.descarga.epresis_api import EpresisAPI, FILTER_FIELDS
 from .states import STATE_BY_ID
@@ -264,7 +265,7 @@ async def analyze_identifiers(cfg: dict, identifiers: list[str], logger) -> list
     async with async_playwright() as p:
         profile = resolve_path(cfg, "epresis_profile")
         profile.mkdir(parents=True, exist_ok=True)
-        context = await p.chromium.launch_persistent_context(
+        context = await p.chromium.launch_persistent_context(**chromium_options(),
             user_data_dir=str(profile),
             headless=bool(settings.get("headless", True)),
             accept_downloads=False,
@@ -327,7 +328,7 @@ async def apply_state_change(cfg: dict, analyzed_rows: list[dict[str, Any]], sta
     async with async_playwright() as p:
         profile = resolve_path(cfg, "epresis_profile")
         profile.mkdir(parents=True, exist_ok=True)
-        context = await p.chromium.launch_persistent_context(
+        context = await p.chromium.launch_persistent_context(**chromium_options(),
             user_data_dir=str(profile),
             headless=bool(settings.get("headless", True)),
             accept_downloads=False,

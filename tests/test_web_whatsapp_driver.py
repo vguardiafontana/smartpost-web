@@ -44,7 +44,8 @@ def test_driver_phone_validation_and_search_use_driver_not_recipient():
 
 def test_mobile_links_and_editable_message_without_opening_whatsapp():
     from playwright.sync_api import sync_playwright
-    chrome = Path(r'C:\Program Files\Google\Chrome\Application\chrome.exe')
+    import os
+    chrome = Path(os.environ.get('SMARTPOST_TEST_CHROMIUM') or r'C:\Program Files\Google\Chrome\Application\chrome.exe')
     if not chrome.exists():
         pytest.skip('Chrome no está disponible para la prueba simulada')
     static = Path('app/web/static')

@@ -1,0 +1,26 @@
+# Historial de versiones
+
+Los cambios relevantes de SmartPost se documentan aquí. Desktop utiliza una versión base de tres componentes y un número de compilación adicional. El detalle de las versiones anteriores se conserva en [GitHub Releases](https://github.com/vguardiafontana/smartpost-web/releases).
+
+## 3.1.0 — 2026-12-15
+
+### Novedades
+
+- Generación de reportes y visitas sin Microsoft Excel ni conexión durante la conversión.
+- Exportaciones organizadas por fecha y tanda, con resultados de prueba conservados.
+- Reutilización de actualizaciones descargadas y verificadas.
+
+### Mejoras
+
+- Una sola sesión autenticada de Epresis durante la preparación del lote de reportes y visitas.
+- Menor procesamiento de planillas y configuración; preservación de sus formatos y datos.
+- Distribución de Windows con un único navegador Chromium y un runtime Node.js compartido.
+- Retiro de componentes obsoletos de la instalación sin afectar perfiles, configuración ni archivos de trabajo.
+- Actualización de Baileys a 7.2.3, con almacenamiento persistente de claves y reconexión del mismo socket.
+
+### Correcciones
+
+- Recuperación ante desconexiones temporales de WhatsApp sin solicitar una vinculación innecesaria.
+- Inicio y vinculación más robustos en equipos nuevos.
+- Validación de confirmaciones de envío y recuperación de consultas previas sin duplicar mensajes.
+- Conservación de las funciones de búsqueda, cambio de estado, generación de etiquetas, reportes y mensajería.

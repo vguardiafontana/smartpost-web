@@ -10,7 +10,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 import yaml
 
-from app.core.config import _deep_merge, validate_config
+from app.core.config import _deep_merge, validate_config, migrate_builtin_rules
 from app.core.runtime_paths import resource_path
 
 SEED_FILENAME = "SmartPost_Configuracion.json"
@@ -143,10 +143,12 @@ def seed_pilot(source_dir, pilot_dir):
         return False
     defaults = _read_yaml(resource_path("config.default.yaml"))
     original = _deep_merge(defaults, _read_yaml(original_path))
+    migrate_builtin_rules(original, defaults)
     target = pilot_dir / "config.yaml"
     cfg = deepcopy(original)
     if target.is_file():
         current = _read_yaml(target)
+        migrate_builtin_rules(current, defaults)
         cfg = _pilot_preferences(defaults, current, original)
     # Aun si el usuario eligió rutas absolutas, el piloto escribe en sus propias carpetas.
     cfg["paths"] = deepcopy(defaults["paths"])

@@ -17,8 +17,14 @@ export function openAuth(folder) {
   const row = db.prepare('SELECT payload FROM creds WHERE singleton=1').get();
   const creds = row ? decode(row.payload) : initAuthCreds();
   const select = db.prepare('SELECT payload FROM signal_keys WHERE type=? AND id=?');
+  const listIds = db.prepare('SELECT id FROM signal_keys WHERE type=?');
+  const list = db.prepare('SELECT id,payload FROM signal_keys WHERE type=?');
   const upsert = db.prepare('INSERT OR REPLACE INTO signal_keys VALUES(?,?,?)');
   const remove = db.prepare('DELETE FROM signal_keys WHERE type=? AND id=?');
+  const valueFrom = (type, payload) => {
+    const value = decode(payload);
+    return type === 'app-state-sync-key' ? proto.Message.AppStateSyncKeyData.fromObject(value) : value;
+  };
   return {
     state: {
       creds,
@@ -28,9 +34,7 @@ export function openAuth(folder) {
           for (const id of ids) {
             const entry = select.get(type, id);
             if (!entry) continue;
-            const value = decode(entry.payload);
-            found[id] = type === 'app-state-sync-key' ?
-              proto.Message.AppStateSyncKeyData.fromObject(value) : value;
+            found[id] = valueFrom(type, entry.payload);
           }
           return found;
         },
@@ -48,6 +52,12 @@ export function openAuth(folder) {
             db.exec('ROLLBACK');
             throw error;
           }
+        },
+        async *listIds(type) {
+          for (const row of listIds.iterate(type)) yield row.id;
+        },
+        async *list(type) {
+          for (const row of list.iterate(type)) yield [row.id, valueFrom(type, row.payload)];
         },
       },
     },

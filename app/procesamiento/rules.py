@@ -6,8 +6,6 @@ import unicodedata
 from datetime import datetime, timedelta
 from typing import Any
 
-SUPPORTED_PROMPT_SHA256 = "ea0c597a2043519ce2919513b8859fb98ac6b2485bef94b4076f481c0177344a"
-
 EXPECTED_HEADERS = [
     "Nro Guia", "Fecha", "Cliente", "Sucursal", "Estado", "Motivo", "Remito",
     "Guia Agente", "Servicio", "Tiempo", "Localidad Origen", "Localidad Destino",

@@ -29,33 +29,6 @@ VALID_EXTS = {".csv", ".xlsx", ".xls", ".xlsm"}
 ENGINE_VERSION = "portable-report-v1"
 
 
-def make_excel_app():
-    import pythoncom
-    import win32com.client
-    pythoncom.CoInitialize()
-    excel = win32com.client.DispatchEx("Excel.Application")
-    excel.Visible = False
-    excel.DisplayAlerts = False
-    excel.ScreenUpdating = False
-    excel.EnableEvents = False
-    try:
-        excel.Calculation = -4135  # xlCalculationManual
-        excel.CalculateBeforeSave = False
-        excel.DisplayStatusBar = False
-        excel.AskToUpdateLinks = False
-    except Exception:
-        pass
-    return excel
-
-
-def close_excel(excel) -> None:
-    import pythoncom
-    try:
-        excel.Quit()
-    finally:
-        pythoncom.CoUninitialize()
-
-
 def filename_seller_name(seller: str) -> str:
     return "PINTURERIAS MM - TIMARO" if seller == "PINTURERIAS MM / TIMARO" else seller
 
@@ -170,7 +143,7 @@ def process_batch(cfg: dict, run: RunContext, state: StateDB, raw_files: list[Pa
     expected_prompt = str(cfg.get("app", {}).get("prompt_sha256", ""))
     expected_template = str(cfg.get("app", {}).get("template_sha256", ""))
     if expected_prompt and actual_prompt != expected_prompt:
-        raise RuntimeError("PROMPT_MAESTRO.md cambió. Actualizá las reglas/huella antes de procesar.")
+        raise RuntimeError("Las reglas de reportes cambiaron. Revisá la huella de integridad antes de procesar.")
     if expected_template and actual_template != expected_template:
         raise RuntimeError("TEMPLATE_REPORTE.xlsx cambió. Actualizá la huella en config.yaml antes de procesar.")
 

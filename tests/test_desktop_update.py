@@ -15,13 +15,18 @@ def test_downloads_verified_new_release(tmp_path, monkeypatch):
         {'name': name, 'browser_download_url': base + name}
         for name in ('SHA256SUMS.txt', 'SmartPost_Instalador.exe')]}
     checksum = hashlib.sha256(data).hexdigest() + '  SmartPost_Instalador.exe'
+    downloads = []
     def fake_open(url):
         if url == updater.RELEASE_API:
             return io.BytesIO(json.dumps(release).encode())
+        if not url.endswith('.txt'):
+            downloads.append(url)
         return io.BytesIO(checksum.encode() if url.endswith('.txt') else data)
     monkeypatch.setattr(updater, '_open', fake_open)
     path = updater.download_update('3.0.1.35', tmp_path)
     assert path.read_bytes() == data
+    assert updater.download_update('3.0.1.35', tmp_path) == path
+    assert len(downloads) == 1
     assert updater.download_update('3.0.1.99', tmp_path) is None
     monkeypatch.setattr(updater.hashlib, 'sha256', lambda: hashlib.new('sha256', b'incorrecto'))
     with pytest.raises(ValueError, match='verificación'):

@@ -68,8 +68,9 @@ async function dispatch({ method, params }) {
     if (params.mode === 'fake') {
       engine = fakeEngine();
     } else {
-      const version = await currentWebVersion();
-      engine = createEngine(params.session_dir, event, { version, refreshVersion: currentWebVersion });
+      // La versión del protocolo incluida en la dependencia fijada es la
+      // primera opción. Consultar una versión alternativa sólo ante HTTP 405.
+      engine = createEngine(params.session_dir, event, { refreshVersion: currentWebVersion });
     }
     return { protocol: 1, node_version: process.versions.node, baileys_version: installed };
   }

@@ -11,6 +11,7 @@ from urllib.parse import urlencode
 
 from playwright.async_api import async_playwright
 
+from app.core.runtime_paths import chromium_options
 from app.core.config import epresis_settings, resolve_path, seller_map
 from app.core.runtime_paths import ensure_data_dirs
 from app.descarga.auth import ensure_authenticated, extract_csrf_token, navigate_to_guide_search
@@ -216,7 +217,7 @@ async def resolve_shipments_and_driver(cfg: dict, entries: list[dict], logger) -
     async with async_playwright() as p:
         profile = resolve_path(cfg, "epresis_profile")
         profile.mkdir(parents=True, exist_ok=True)
-        context = await p.chromium.launch_persistent_context(
+        context = await p.chromium.launch_persistent_context(**chromium_options(),
             user_data_dir=str(profile), headless=bool(settings.get("headless", True)), accept_downloads=False
         )
         try:

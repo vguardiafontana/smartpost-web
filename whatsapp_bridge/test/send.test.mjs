@@ -82,3 +82,18 @@ test('conserva una confirmación positiva aunque falle luego la respuesta local'
     { jid: '11@g.us' }, () => {}, new Map(), 20);
   assert.equal(result.estado, 'sent');
 });
+
+test('un ACK con un nodo de error no confirma el envío', async () => {
+  const ev = new EventEmitter(), ws = new EventEmitter();
+  const socket = {
+    user: { id: '55@s.whatsapp.net' }, ev, ws,
+    async sendMessage(jid, body, { messageId }) {
+      ws.emit('CB:ack,class:message', { attrs: { id: messageId, from: jid }, content: [{ tag: 'error' }] });
+      return { key: { id: messageId }, message: body };
+    },
+  };
+  const result = await send(socket, 'text.send', { id_envio: 'test', texto: 'prueba' },
+    { jid: '11@g.us' }, () => {}, new Map(), 20);
+  assert.equal(result.estado, 'unconfirmed');
+  assert.equal(result.codigo, 'SEND_ERROR');
+});

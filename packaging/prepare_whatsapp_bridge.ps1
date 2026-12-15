@@ -1,12 +1,12 @@
 $ErrorActionPreference = "Stop"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$Version = "26.13.1"
+$Version = "26.15.0"
 $NodeRoot = Join-Path $Root "build\node-wa"
 $Zip = Join-Path $NodeRoot "node-v$Version-win-x64.zip"
 $Extracted = Join-Path $NodeRoot "node-v$Version-win-x64"
 $Target = Join-Path $Root "build\whatsapp_bridge"
 $Source = Join-Path $Root "whatsapp_bridge"
-$Expected = "e2edda75bfb089654705cf65a13b58933bfd5f57148e8ebda916f58a2474f1f7"
+$Expected = "879421a4c4fc4c77a55c8e12ac1e1dadb3c4d4a52292d89d86a853468ba97f53"
 
 New-Item -ItemType Directory -Force -Path $NodeRoot,$Target | Out-Null
 if (-not (Test-Path -LiteralPath $Zip)) {
@@ -40,7 +40,7 @@ finally {
 
 Get-ChildItem -LiteralPath $Source -File | Where-Object { $_.Name -match '\.mjs$|^package(-lock)?\.json$' } |
     Copy-Item -Destination $Target -Force
-Copy-Item -LiteralPath $Node -Destination $Target -Force
+# Node se distribuye una sola vez: el ejecutable de Playwright ya es la misma versión.
 Copy-Item -LiteralPath (Join-Path $Extracted "LICENSE") -Destination (Join-Path $Target "NODE-LICENSE.txt") -Force
 $modules = Join-Path $Target "node_modules"
 if (Test-Path -LiteralPath $modules) {

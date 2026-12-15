@@ -6,7 +6,7 @@ from pathlib import Path
 def test_render_files_exist_and_use_free_docker_web():
     docker = Path("Dockerfile").read_text(encoding="utf-8")
     render = Path("render.yaml").read_text(encoding="utf-8")
-    assert "playwright install --with-deps chromium" in docker
+    assert "playwright install --with-deps --only-shell chromium" in docker
     assert "plan: free" in render
     assert "runtime: docker" in render
     assert "healthCheckPath: /healthz" in render

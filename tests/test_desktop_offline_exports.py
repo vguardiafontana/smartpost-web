@@ -21,7 +21,7 @@ def test_offline_reports_keep_each_batch_and_cached_results(tmp_path, monkeypatc
     monkeypatch.setattr(socket, 'create_connection', no_network)
     monkeypatch.setattr(socket.socket, 'connect', no_network)
     root = Path(__file__).resolve().parents[1]
-    cfg = {'paths': {'reports': str(tmp_path / 'reports'), 'prompt': str(root / 'assets/PROMPT_MAESTRO.md'),
+    cfg = {'paths': {'reports': str(tmp_path / 'reports'), 'prompt': str(root / 'assets/REGLAS_REPORTES.md'),
                      'template': str(root / 'assets/TEMPLATE_REPORTE.xlsx')},
            'sellers': [{'seller': 'ZETABURGOS', 'expected_empresa': 'ZETABURGOS SRL'}],
            'reportes': {'cache_enabled': False}}
