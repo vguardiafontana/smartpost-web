@@ -35,18 +35,18 @@ def _validated_csv(path: Path) -> tuple[list[str], list[list[str]]]:
     return [str(x) for x in headers], clean_rows
 
 
-def _output_path(cfg: dict, run: RunContext) -> Path:
+def _output_path(cfg: dict, run: RunContext, output_dir=None) -> Path:
     visits_cfg = cfg.get("visitas") or {}
     template = str(visits_cfg.get("filename") or "VISITAS {date_short}.xlsx")
     name = template.format(date=run.message_date, date_short=run.date_short, date_ddmmyyyy=run.date_ddmmyyyy)
     if not name.lower().endswith(".xlsx"):
         name += ".xlsx"
-    root = resolve_path(cfg, "reports") / run.date_ddmmyyyy
+    root = Path(output_dir) if output_dir is not None else resolve_path(cfg, "reports") / run.date_ddmmyyyy
     root.mkdir(parents=True, exist_ok=True)
     return root / safe_filename(name)
 
 
-def convert_visits_csv_to_xlsx_portable(cfg: dict, run: RunContext, csv_path: Path, logger, sameday_only: bool = False, service_filter: str = '') -> dict:
+def convert_visits_csv_to_xlsx_portable(cfg: dict, run: RunContext, csv_path: Path, logger, sameday_only: bool = False, service_filter: str = '', *, output_dir=None) -> dict:
     headers, rows = _validated_csv(csv_path)
     if sameday_only:
         rows = filter_sameday_rows(headers, rows)
@@ -56,7 +56,7 @@ def convert_visits_csv_to_xlsx_portable(cfg: dict, run: RunContext, csv_path: Pa
     elif service_filter:
         rows = filter_service_rows(headers, rows, service_filter)
         if not rows: return {"status": "no_data", "rows": 0, "columns": len(headers)}
-    output = _output_path(cfg, run)
+    output = _output_path(cfg, run, output_dir)
     wb = Workbook()
     ws = wb.active
     ws.title = "VISITAS"
@@ -67,6 +67,7 @@ def convert_visits_csv_to_xlsx_portable(cfg: dict, run: RunContext, csv_path: Pa
     for ridx, row in enumerate(rows, start=2):
         for cidx, value in enumerate(row, start=1):
             cell = ws.cell(ridx, cidx, value)
+            cell.data_type = 's'
             cell.number_format = "@"
     ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{len(rows) + 1}"
     ws.freeze_panes = "A2"

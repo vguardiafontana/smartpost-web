@@ -1,5 +1,7 @@
 ## Actualización de SmartPost Desktop
 
+- Los reportes y VISITAS se generan localmente sin Microsoft Excel ni internet para la conversión. Las exportaciones se organizan por fecha y tanda, incluidas las pruebas, etiquetas y denuncias.
+
 - La barra lateral muestra la versión instalada e incluye un botón para buscar actualizaciones.
 
 - SAMEDAY EN RUTA se genera y envía desde su propio botón, separado de los demás reportes.
@@ -85,7 +87,7 @@ SmartPost Desktop 3.0.1
 - Se eliminan los archivos CAMBIOS_*.md antiguos del repositorio.
 - Instalador con empaquetado más rápido; conserva Python, bibliotecas, Chromium, tipografía y el icono de SmartPost. Abre sin consola.
 
-Descargá SmartPost_Instalador.exe en Assets y ejecutalo sobre tu instalación actual. No necesitás desinstalar ni instalar requisitos. La configuración y los perfiles de sesión se conservan para el mismo usuario de Windows. Para reportes oficiales se necesita Microsoft Excel de escritorio.
+Descargá SmartPost_Instalador.exe en Assets y ejecutalo sobre tu instalación actual. No necesitás desinstalar ni instalar requisitos. La configuración y los perfiles de sesión se conservan para el mismo usuario de Windows. No se necesita Microsoft Excel para generar reportes.
 
 Página pública de descarga, sin iniciar sesión ni descarga automática al abrirla:
 https://github.com/vguardiafontana/smartpost-web/releases/latest

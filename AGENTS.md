@@ -4,7 +4,7 @@
 - Mantener `.github/workflows/build-installer.yml`: los cambios de Desktop en main disparan las pruebas, empaquetado, instalación de prueba y publicación. La revisión final incluye verificar el Release y su instalador descargable, no sólo subir el código o un ZIP de fuentes.
 - Compartir `https://github.com/vguardiafontana/smartpost-web/releases/latest` como página fija de descarga. Abrirla no debe iniciar una descarga; el usuario selecciona `SmartPost_Instalador.exe`. Conservar el nombre del instalador y su enlace directo como destino del botón, no como página de entrada.
 - El número de compilación de GitHub se agrega a la versión base de `packaging/SmartPost.iss`, para que cada compilación tenga versión y etiqueta propias. Actualizar las notas del Release con los cambios reales.
-- Incluir las dependencias y Chromium dentro del instalador. No incluir credenciales, sesiones ni datos del usuario. Excel de escritorio sigue siendo una dependencia externa para los reportes oficiales existentes.
+- Incluir las dependencias y Chromium dentro del instalador. No incluir credenciales, sesiones ni datos del usuario. Los reportes oficiales de escritorio se generan localmente sin Microsoft Excel ni conexión a internet para la conversión.
 - Mantener separados los cambios funcionales de Web y Desktop. No reemplazar archivos web con una copia anterior de Desktop.
 - Usar el contexto maestro del proyecto cuando esté disponible; conservar la lógica de negocio y ejecutar las pruebas pertinentes.
 - Desktop conserva Cambio de estado v2 (Rendición de Chofer) y sólo excluye el Cambio de estado normal/v1. V2 sigue también en Web. Esta es la aclaración vigente del usuario del 30/10/2026.

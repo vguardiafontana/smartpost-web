@@ -43,12 +43,14 @@ class PipelineWorker(QObject):
 
     @Slot()
     def run(self):
-        run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
+        run_id = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         state = None
         try:
             cfg = report_run_config(apply_desktop_sellers(load_config()), self.sameday_only)
             work_dir = resolve_path(cfg, "work") / run_id
             ctx = RunContext(run_id=run_id, selected_date=self.selected_date, work_dir=work_dir, dry_run=self.dry_run)
+            from app.core.output_folders import report_batch_dir
+            report_batch_dir(cfg, ctx).mkdir(parents=True, exist_ok=True)
             handler = GuiLogHandler(self.log_line.emit)
             logger = setup_logging(resolve_path(cfg, "logs"), run_id, False, extra_handlers=[handler])
             state = StateDB(resolve_path(cfg, "state_db"))

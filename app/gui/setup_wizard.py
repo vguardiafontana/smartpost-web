@@ -7,7 +7,6 @@ from PySide6.QtWidgets import (
 )
 
 from app.core.config import load_config, save_config
-from app.core.system_checks import has_excel
 from app.descarga.credentials import get_credentials, save_credentials
 
 
@@ -21,7 +20,7 @@ class InitialSetupWizard(QWizard):
         intro = QWizardPage(); intro.setTitle("Configuración inicial")
         il = QVBoxLayout(intro)
         il.addWidget(QLabel("Este asistente configura SmartPost sin editar archivos manualmente."))
-        excel_text = "✓ Microsoft Excel detectado." if has_excel() else "⚠ No se detectó Microsoft Excel de escritorio. SmartPost lo necesita para generar los reportes finales."
+        excel_text = "✓ SmartPost genera archivos XLSX en la PC, sin necesitar Microsoft Excel."
         lbl = QLabel(excel_text); lbl.setWordWrap(True); il.addWidget(lbl)
         il.addWidget(QLabel("Después vas a poder cambiar todo desde el botón Configuración."))
         self.addPage(intro)

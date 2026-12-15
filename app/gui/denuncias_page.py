@@ -473,7 +473,8 @@ class DenunciasPage(QWidget):
             with source.open('rb') as src:
                 if src.read(5) != b'%PDF-':
                     raise ValueError('El archivo elegido no parece ser un PDF válido.')
-            cfg = load_config(); folder = resolve_path(cfg, 'denuncias_output')
+            from app.core.output_folders import new_export_batch
+            cfg = load_config(); folder = new_export_batch(resolve_path(cfg, 'denuncias_output'), 'Denuncia')
             folder.mkdir(parents=True, exist_ok=True)
             target = folder / (f'denuncia_{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:8]}.pdf')
             with source.open('rb') as src, target.open('xb') as dst:

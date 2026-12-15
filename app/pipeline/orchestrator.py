@@ -10,6 +10,7 @@ from pathlib import Path
 
 from app.core.config import resolve_path
 from app.core.models import RunContext
+from app.core.output_folders import report_batch_dir
 from app.core.state import StateDB
 from app.core.utils import zip_files
 from app.descarga.service import download_all
@@ -23,7 +24,7 @@ from app.reportes.filter_reports import desktop_options, validate
 def _archive_raws(cfg: dict, run: RunContext, raw_files: list[Path], logger) -> Path | None:
     if not cfg.get("app", {}).get("archive_raw", True) or not raw_files:
         return None
-    out = ((resolve_path(cfg, "dry_run_reports") / run.date_ddmmyyyy / run.run_id / f"CRUDOS {run.date_ddmmyyyy}.zip") if run.dry_run else (resolve_path(cfg, "raw_history") / f"CRUDOS {run.date_ddmmyyyy}.zip"))
+    out = report_batch_dir(cfg, run) / f"CRUDOS {run.date_ddmmyyyy}.zip"
     zip_files(raw_files, out, compression=zipfile.ZIP_DEFLATED)
     logger.info("[ARCHIVO] Crudos comprimidos -> %s", out)
     for p in raw_files:

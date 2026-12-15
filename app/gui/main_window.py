@@ -19,7 +19,6 @@ from app.core.config import load_config, resolve_path, report_seller_configs
 from app.reportes.desktop_sellers import apply_desktop_sellers
 from app.gui.report_sellers_dialog import ReportSellersDialog
 from app.core.runtime_paths import resource_path
-from app.core.system_checks import has_excel
 from app.gui.error_dialog import ErrorDialog
 from app.gui.settings_dialog import SettingsDialog
 from app.gui.setup_wizard import InitialSetupWizard
@@ -371,8 +370,6 @@ class MainWindow(QMainWindow):
         self._load_sellers_table()
 
     def _start_pipeline(self,dry_run:bool,sameday_only:bool=False):
-        if not has_excel():
-            QMessageBox.warning(self,"Microsoft Excel requerido","No se detectó Microsoft Excel de escritorio. SmartPost necesita Excel instalado para generar los reportes con la plantilla oficial."); return
         qd=self.date.date(); selected=datetime(qd.year(),qd.month(),qd.day())
         from app.reportes.filter_reports import report_run_config
         cfg=report_run_config(apply_desktop_sellers(load_config()), sameday_only); scheduled=report_seller_configs(cfg, selected)

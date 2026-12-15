@@ -29,8 +29,21 @@ def run_self_test(report_path: str) -> int:
             from PySide6.QtWidgets import QApplication
             from app.gui.main_window import MainWindow
             from app.delivery.unarchive_all import unarchive_all
-            import pythoncom
-            import win32com.client
+            import openpyxl
+            import xlrd
+            # Comprobar el motor local real dentro del instalador, sin Office ni red.
+            from app.reportes.portable_report import write_report_portable
+            from app.procesamiento.rules import EXPECTED_HEADERS
+            row = dict.fromkeys(EXPECTED_HEADERS)
+            row.update({'Nro Guia': 123, 'Remito': '000123', 'Estado': 'EN RUTA PARA SU ENTREGA'})
+            output = Path(temporary) / 'reporte-prueba.xlsx'
+            write_report_portable(resolve_path(cfg, 'template'), output, [row], 'PRUEBA', {}, cache_results=True)
+            workbook = openpyxl.load_workbook(output, read_only=True, data_only=True)
+            try:
+                assert workbook['REPORTE']['G2'].value == '000123'
+            finally:
+                workbook.close()
+            result['checks']['offline_xlsx'] = True
             import keyring
             app = QApplication.instance() or QApplication([])
             window = MainWindow()

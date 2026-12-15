@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from html import escape
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -14,6 +15,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QTextE
 from app.cambio_estado.service import extract_identifiers
 from app.core.config import load_config
 from app.core.runtime_paths import data_root
+from app.core.output_folders import new_export_batch
 from app.etiquetas.preparacion import altura_valida, cantidad_etiquetas, direccion_etiqueta
 from app.gui.workers import BusquedaGuiasWorker
 from app.gui.splitters import panel_splitter
@@ -33,6 +35,11 @@ class CrearWorker(QObject):
 
         def record(item):
             created[item['remito']] = item
+            # Guardar también los enlaces cuando Epresis creó la guía pero el PNG falla.
+            target = Path(self.carpeta) / 'etiquetas.json'
+            temporary = target.with_suffix('.tmp')
+            temporary.write_text(json.dumps(list(created.values()), ensure_ascii=False, indent=2), encoding='utf-8')
+            temporary.replace(target)
 
         try:
             from app.etiquetas.service import crear_etiquetas
@@ -161,7 +168,12 @@ class EtiquetasPage(QWidget):
             return
         self.links.clear()
         self.status.setText('Preparando etiquetas…')
-        worker = CrearWorker(pedidos, self.carpeta)
+        try:
+            folder = new_export_batch(self.carpeta, 'Etiquetas')
+        except OSError as exc:
+            QMessageBox.warning(self, 'Carpeta de etiquetas', f'No pude crear la carpeta: {exc}')
+            return
+        worker = CrearWorker(pedidos, folder)
         worker.progress.connect(self.status.setText)
         self._start(worker, self.creado)
 

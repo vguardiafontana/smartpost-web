@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import re
 import shutil
 import zipfile
 from datetime import date, datetime
@@ -12,6 +13,8 @@ from openpyxl.formatting.rule import Rule
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.worksheet.table import Table
 from openpyxl.utils import get_column_letter
+from openpyxl.utils.datetime import to_excel
+from xml.sax.saxutils import escape
 
 from app.procesamiento.rules import (
     DATETIME_COLUMNS,
@@ -96,11 +99,10 @@ def _report_source_value(row: dict[str, Any], report_letter: str) -> Any:
     return row.get(EXPECTED_HEADERS[idx - 1])
 
 
-def write_report_portable(template_path: Path, output_path: Path, rows: list[dict[str, Any]], seller: str, audit: dict) -> dict:
-    """Linux/Render report writer preserving the desktop template as closely as possible.
+def write_report_portable(template_path: Path, output_path: Path, rows: list[dict[str, Any]], seller: str, audit: dict, *, cache_results=False) -> dict:
+    """Local report writer shared by desktop and web.
 
-    The desktop path continues to use real Excel COM. This writer exists only for
-    the web/server path where Excel is unavailable. It keeps the original template,
+    It keeps the original template,
     logo, widths, headers, formulas, dropdown and table semantics and forces Excel
     to recalculate formulas when the file is opened.
     """
@@ -132,6 +134,8 @@ def write_report_portable(template_path: Path, output_path: Path, rows: list[dic
             cell = base.cell(ridx, cidx)
             value = _excel_value(header, source.get(header))
             cell.value = value
+            if cache_results and isinstance(value, str):
+                cell.data_type = 's'
             if header in DATE_ONLY_COLUMNS:
                 cell.number_format = "mm-dd-yy"
             elif header in DATETIME_COLUMNS:
@@ -213,6 +217,8 @@ def write_report_portable(template_path: Path, output_path: Path, rows: list[dic
         pass
 
     wb.save(output_path)
+    if cache_results:
+        _cache_report_values(output_path, wb.sheetnames.index('REPORTE') + 1, rows, wb.epoch)
     try:
         with zipfile.ZipFile(output_path, "r") as zf:
             bad = zf.testzip()
@@ -234,3 +240,50 @@ def write_report_portable(template_path: Path, output_path: Path, rows: list[dic
         "recalc_on_open": True,
     }
     return audit
+
+
+def _cache_report_values(path, sheet_number, rows, epoch):
+    """Keep formulas editable, but populate their known results for offline readers."""
+    values = {}
+    for index, row in enumerate(rows, start=2):
+        for letter in 'ABCDEFGHIJKLMNOPQ':
+            value = management_result(row.get('Estado')) if letter == 'F' else _report_source_value(row, letter)
+            if letter != 'F':
+                # Use the same conversion as the base sheet for text identifiers.
+                col_idx = 0
+                for char in REPORT_MAP[letter]:
+                    col_idx = col_idx * 26 + ord(char) - 64
+                value = _excel_value(EXPECTED_HEADERS[col_idx - 1], value)
+            if isinstance(value, (datetime, date)):
+                value = to_excel(value, epoch)
+            if isinstance(value, bool):
+                kind, payload = 'b', '1' if value else '0'
+            elif isinstance(value, (float, int)):
+                kind, payload = 'n', str(value)
+            else:
+                kind, payload = 'str', escape(str(value) if value is not None else '')
+            values[f'{letter}{index}'] = (kind, payload)
+    target = f'xl/worksheets/sheet{sheet_number}.xml'
+    temp = path.with_suffix('.cache.tmp')
+    cell_pattern = re.compile(r'(<c\b[^>]*\br="([A-Q]\d+)"[^>]*>)(<f[^>]*>.*?</f>)<v(?:\s*/>|></v>)(</c>)', re.DOTALL)
+
+    def replace(match):
+        opening, ref, formula, closing = match.groups()
+        if ref not in values:
+            return match.group(0)
+        kind, payload = values.pop(ref)
+        opening = re.sub(r'\s+t="[^"]*"', '', opening)
+        return f'{opening[:-1]} t="{kind}">{formula}<v>{payload}</v>{closing}'
+
+    try:
+        with zipfile.ZipFile(path) as source, zipfile.ZipFile(temp, 'w') as output:
+            for item in source.infolist():
+                data = source.read(item.filename)
+                if item.filename == target:
+                    data = cell_pattern.sub(replace, data.decode('utf-8')).encode('utf-8')
+                output.writestr(item, data)
+        if values:
+            raise RuntimeError('No pude completar los valores del reporte para lectura sin Excel.')
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)

@@ -7,8 +7,8 @@ def friendly_error(detail: str) -> str:
     d = (detail or "").lower()
     if any(x in d for x in ("429", "timeout", "timed out", "net::", "connection", "conectar")):
         return "No se pudo completar la conexión con Epresis. Revisá tu conexión a Internet y volvé a intentar."
-    if any(x in d for x in ("excel.application", "dispatch", "com", "microsoft excel")):
-        return "No se pudo usar Microsoft Excel. Verificá que Excel de escritorio esté instalado y abra normalmente."
+    if any(x in d for x in ("xlsx", "openpyxl", "xlrd")):
+        return "No pude leer o generar el archivo de planilla. Revisá el detalle y volvé a intentar."
     if "faltan grupos" in d or "whatsapp_group" in d:
         return "Faltan grupos de WhatsApp por configurar. Abrí Configuración y completá los grupos pendientes."
     if "whatsapp web no quedó" in d or "qr" in d or "logueado" in d:

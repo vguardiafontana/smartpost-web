@@ -153,6 +153,53 @@ def _find_header_and_rows(data: list[list[Any]]) -> tuple[list[str], list[list[A
     return headers, rows
 
 
+def read_spreadsheet_portable(path: Path) -> tuple[list[str], list[list[Any]]]:
+    """Read XLS/XLSX locally without Excel, retaining operational text."""
+    import re
+    if path.suffix.lower() == '.xls':
+        import xlrd
+        book = xlrd.open_workbook(str(path), formatting_info=True)
+        try:
+            sheet = book.sheet_by_index(0)
+            data, formats = [], []
+            for i in range(sheet.nrows):
+                row, fmts = [], []
+                for cell in sheet.row(i):
+                    value = cell.value
+                    if cell.ctype == xlrd.XL_CELL_DATE:
+                        value = xlrd.xldate_as_datetime(value, book.datemode)
+                    row.append(value)
+                    xf = book.xf_list[cell.xf_index] if cell.xf_index is not None else None
+                    fmt = book.format_map.get(xf.format_key) if xf else None
+                    fmts.append(fmt.format_str if fmt else '')
+                data.append(row); formats.append(fmts)
+        finally:
+            book.release_resources()
+    else:
+        from openpyxl import load_workbook
+        book = load_workbook(path, read_only=True, data_only=True)
+        try:
+            data, formats = [], []
+            for row in book.worksheets[0].iter_rows():
+                data.append([cell.value for cell in row]); formats.append([getattr(cell, 'number_format', '') for cell in row])
+        finally:
+            book.close()
+    header_idx = _find_header_index(data)
+    text_keys = {normalize_key(h) for h in TEXT_COLUMNS | {'Remito'}}
+    for c, name in enumerate(data[header_idx]):
+        if normalize_key(name) not in text_keys:
+            continue
+        for i in range(header_idx + 1, len(data)):
+            value = data[i][c]
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                text = _numeric_to_operational_text(value)
+                fmt = formats[i][c] or ''
+                if re.fullmatch(r'0+', fmt) and text.isdigit():
+                    text = text.zfill(len(fmt))
+                data[i][c] = text
+    return _find_header_and_rows(data)
+
+
 def rows_to_dicts(headers: list[str], rows: list[list[Any]]) -> tuple[list[dict[str, Any]], list[str]]:
     normalized_source: dict[str, int] = {}
     duplicates: list[str] = []

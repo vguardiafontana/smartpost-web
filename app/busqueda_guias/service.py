@@ -3,8 +3,6 @@ from __future__ import annotations
 import json
 import html
 import re
-import sys
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -122,45 +120,7 @@ class DistributorIndex(dict):
 
 
 def _read_distributor_excel_index(path: Path, logger) -> dict[str, dict[str, str]]:
-    """Lee el .xls exportado por Epresis usando Microsoft Excel (ya requerido por SmartPost)."""
-    import pythoncom
-    import win32com.client
-
-    index = DistributorIndex()
-    excel = None
-    wb = None
-    pythoncom.CoInitialize()
-    try:
-        excel = win32com.client.DispatchEx("Excel.Application")
-        excel.Visible = False
-        excel.DisplayAlerts = False
-        wb = excel.Workbooks.Open(str(path.resolve()), ReadOnly=True)
-        ws = wb.Worksheets(1)
-        used = ws.UsedRange.Value
-        if not used:
-            return index
-        rows = list(used) if isinstance(used, tuple) else [used]
-        if not rows:
-            return index
-        headers = list(rows[0]) if isinstance(rows[0], tuple) else [rows[0]]
-        for raw in rows[1:]:
-            values = list(raw) if isinstance(raw, tuple) else [raw]
-            item = _distributor_from_excel_values(headers, values)
-            index.add(item)
-        logger.info("[BUSQUEDA] Excel de distribuidores cargado: %s registros.", len(index))
-        return index
-    finally:
-        try:
-            if wb is not None:
-                wb.Close(False)
-        except Exception:
-            pass
-        try:
-            if excel is not None:
-                excel.Quit()
-        except Exception:
-            pass
-        pythoncom.CoUninitialize()
+    return _read_distributor_xls_bytes(path.read_bytes(), logger)
 
 
 def _read_distributor_xls_bytes(body: bytes, logger) -> dict[str, dict[str, str]]:
@@ -194,20 +154,10 @@ async def _download_distributor_excel_index(page, context, settings: dict, logge
     list_url = base + "/distribuidores/lista-distribuidores"
     path = str(settings.get("distributor_excel_path") or "/distribuidores/excelDistribuidores")
     url = base + path
-    tmp_path: Path | None = None
-
     async def read_body(body: bytes) -> dict[str, dict[str, str]]:
-        nonlocal tmp_path
         if not body or not body.startswith(bytes.fromhex("D0CF11E0A1B11AE1")):
             return {}
-        if sys.platform != 'win32':
-            return _read_distributor_xls_bytes(body, logger)
-        fd, name = tempfile.mkstemp(prefix="smartpost_distribuidores_", suffix=".xls")
-        import os
-        os.close(fd)
-        tmp_path = Path(name)
-        tmp_path.write_bytes(body)
-        return _read_distributor_excel_index(tmp_path, logger)
+        return _read_distributor_xls_bytes(body, logger)
 
     try:
         # Camino principal: exactamente la acción que hace el operador en la web.
@@ -247,12 +197,6 @@ async def _download_distributor_excel_index(page, context, settings: dict, logge
     except Exception as exc:
         logger.warning("[BUSQUEDA] No pude descargar/leer el Excel completo de distribuidores: %s", exc)
         return {}
-    finally:
-        if tmp_path is not None:
-            try:
-                tmp_path.unlink(missing_ok=True)
-            except Exception:
-                pass
 
 
 def _distributor_id_from_url(url: str) -> str:

@@ -7,15 +7,13 @@ import time
 from collections import Counter, defaultdict
 from pathlib import Path
 
-import pythoncom
-import win32com.client
-
 from app.core.config import build_alias_map, resolve_path, seller_configs
+from app.core.output_folders import report_batch_dir
 from app.core.models import RunContext
 from app.core.state import StateDB
 from app.core.utils import sha256_file
-from app.reportes.excel_report import write_report
-from .io_sources import read_csv_file, read_xlsx_via_excel, rows_to_dicts
+from app.reportes.portable_report import write_report_portable
+from .io_sources import read_csv_file, read_spreadsheet_portable, rows_to_dicts
 from .rules import (
     CRITICAL_HEADERS,
     EXPECTED_HEADERS,
@@ -28,10 +26,12 @@ from .rules import (
 )
 
 VALID_EXTS = {".csv", ".xlsx", ".xls", ".xlsm"}
-ENGINE_VERSION = "unified-1.0-report-v2.7"
+ENGINE_VERSION = "portable-report-v1"
 
 
 def make_excel_app():
+    import pythoncom
+    import win32com.client
     pythoncom.CoInitialize()
     excel = win32com.client.DispatchEx("Excel.Application")
     excel.Visible = False
@@ -49,6 +49,7 @@ def make_excel_app():
 
 
 def close_excel(excel) -> None:
+    import pythoncom
     try:
         excel.Quit()
     finally:
@@ -112,7 +113,7 @@ def _cache_key(seller: str, run: RunContext, source_hashes: list[str], prompt_ha
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def _process_one_seller(excel, seller, all_rows, meta, safety, template, output, audit_base):
+def _process_one_seller(seller, all_rows, meta, safety, template, output, audit_base):
     missing = meta["missing"]
     critical_missing = [h for h in CRITICAL_HEADERS if h in missing]
     if critical_missing and safety.get("block_missing_critical_columns", True):
@@ -154,7 +155,7 @@ def _process_one_seller(excel, seller, all_rows, meta, safety, template, output,
     audit["duplicate_headers"] = meta["duplicate_headers"]
     audit["seller_evidence"] = meta["seller_evidence"]
 
-    audit = write_report(excel, template, output, normalized, seller, audit)
+    audit = write_report_portable(template, output, normalized, seller, audit, cache_results=True)
     if audit["excel"]["errors"] and safety.get("block_formula_errors", True):
         return None, audit, " | ".join(audit["excel"]["errors"])
     return output, audit, None
@@ -180,90 +181,88 @@ def process_batch(cfg: dict, run: RunContext, state: StateDB, raw_files: list[Pa
     source_meta = defaultdict(lambda: {"files": [], "hashes": [], "original": 0, "missing": set(), "duplicate_headers": [], "seller_evidence": []})
     result = {"reports": {}, "seller_audits": {}, "blocked": [], "performance": {}}
 
-    excel = make_excel_app()
-    try:
-        read_started = time.perf_counter()
-        for path in raw_files:
-            try:
-                if path.suffix.lower() == ".csv":
-                    headers, raw_rows = read_csv_file(path)
-                elif path.suffix.lower() in {".xlsx", ".xlsm", ".xls"}:
-                    headers, raw_rows = read_xlsx_via_excel(excel, path)
-                else:
-                    raise ValueError(f"Extensión no soportada: {path.suffix}")
-                rows, dup_headers = rows_to_dicts(headers, raw_rows)
-                if not rows:
-                    raise ValueError("Archivo sin filas de datos.")
-                seller_raw, evidence = resolve_seller_from_rows(rows, alias_map)
-                seller = alias_map.get(normalize_key(seller_raw), canonical_seller_name(seller_raw))
-                if seller not in allowed_sellers:
-                    raise ValueError(f"Seller no configurado: {seller!r}")
-                grouped[seller].extend(rows)
-                meta = source_meta[seller]
-                meta["files"].append(path.name)
-                meta["hashes"].append(sha256_file(path))
-                meta["original"] += len(rows)
-                meta["duplicate_headers"].extend(dup_headers)
-                meta["seller_evidence"].append({"file": path.name, "evidence": evidence})
-                header_keys = {normalize_key(h) for h in headers}
-                meta["missing"].update(h for h in EXPECTED_HEADERS if normalize_key(h) not in header_keys)
-            except Exception as exc:
-                result["blocked"].append({"seller": "<sin identificar>", "file": path.name, "reason": str(exc)})
-        result["performance"]["input_read_seconds"] = round(time.perf_counter() - read_started, 3)
-
-        detected = set(grouped)
-        if detected != expected_sellers:
-            missing = sorted(expected_sellers - detected)
-            unexpected = sorted(detected - expected_sellers)
-            if missing:
-                result["blocked"].append({"seller": "<lote>", "reason": f"Sellers descargados que no fueron detectados en tablas: {missing}"})
-            if unexpected:
-                result["blocked"].append({"seller": "<lote>", "reason": f"Sellers inesperados detectados: {unexpected}"})
-
-        reports_root = (resolve_path(cfg, "dry_run_reports") / run.date_ddmmyyyy / run.run_id) if run.dry_run else (resolve_path(cfg, "reports") / run.date_ddmmyyyy)
-        reports_root.mkdir(parents=True, exist_ok=True)
-        generation_started = time.perf_counter()
-        for seller, rows in grouped.items():
+    read_started = time.perf_counter()
+    for path in raw_files:
+        try:
+            if path.suffix.lower() == ".csv":
+                headers, raw_rows = read_csv_file(path)
+            elif path.suffix.lower() in {".xlsx", ".xlsm", ".xls"}:
+                headers, raw_rows = read_spreadsheet_portable(path)
+            else:
+                raise ValueError(f"Extensión no soportada: {path.suffix}")
+            rows, dup_headers = rows_to_dicts(headers, raw_rows)
+            if not rows:
+                raise ValueError("Archivo sin filas de datos.")
+            seller_raw, evidence = resolve_seller_from_rows(rows, alias_map)
+            seller = alias_map.get(normalize_key(seller_raw), canonical_seller_name(seller_raw))
+            if seller not in allowed_sellers:
+                raise ValueError(f"Seller no configurado: {seller!r}")
+            grouped[seller].extend(rows)
             meta = source_meta[seller]
-            out = reports_root / f"{filename_seller_name(seller)} {run.date_short}.xlsx"
-            cache_key = _cache_key(seller, run, meta["hashes"], actual_prompt, actual_template)
+            meta["files"].append(path.name)
+            meta["hashes"].append(sha256_file(path))
+            meta["original"] += len(rows)
+            meta["duplicate_headers"].extend(dup_headers)
+            meta["seller_evidence"].append({"file": path.name, "evidence": evidence})
+            header_keys = {normalize_key(h) for h in headers}
+            meta["missing"].update(h for h in EXPECTED_HEADERS if normalize_key(h) not in header_keys)
+        except Exception as exc:
+            result["blocked"].append({"seller": "<sin identificar>", "file": path.name, "reason": str(exc)})
+    result["performance"]["input_read_seconds"] = round(time.perf_counter() - read_started, 3)
 
-            if (not run.dry_run) and cfg.get("reportes", {}).get("cache_enabled", True):
-                cached = state.get_cached_report(cache_key)
-                if cached:
-                    cached_path = Path(cached["report_path"])
-                    if cached_path.exists() and sha256_file(cached_path) == cached["report_sha256"]:
-                        result["reports"][seller] = str(cached_path)
-                        result["seller_audits"][seller] = {"cache": "reused", "source_files": meta["files"]}
-                        logger.info("[REPORTES] CACHE %-28s -> %s", seller, cached_path.name)
-                        continue
+    detected = set(grouped)
+    if detected != expected_sellers:
+        missing = sorted(expected_sellers - detected)
+        unexpected = sorted(detected - expected_sellers)
+        if missing:
+            result["blocked"].append({"seller": "<lote>", "reason": f"Sellers descargados que no fueron detectados en tablas: {missing}"})
+        if unexpected:
+            result["blocked"].append({"seller": "<lote>", "reason": f"Sellers inesperados detectados: {unexpected}"})
 
-            seller_started = time.perf_counter()
-            try:
-                output, audit, error = _process_one_seller(
-                    excel, seller, rows, meta, safety, template, out,
-                    {"selected_run_date": run.date_ddmmyyyy, "cache": "generated"},
-                )
-                if audit is not None:
-                    result["seller_audits"][seller] = audit
-                if error:
-                    result["blocked"].append({"seller": seller, "reason": error})
-                    if out.exists():
-                        quarantine = run.work_dir / "errores" / out.name
-                        quarantine.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.move(str(out), str(quarantine))
-                elif output is not None:
-                    report_hash = sha256_file(output)
-                    result["reports"][seller] = str(output)
-                    if not run.dry_run:
-                        state.save_cached_report(cache_key, seller, run.date_ddmmyyyy, output, report_hash)
-                    logger.info("[REPORTES] OK %-28s -> %s (%.2fs)", seller, output.name, time.perf_counter() - seller_started)
-            except Exception as exc:
-                result["blocked"].append({"seller": seller, "reason": str(exc)})
-                logger.error("[REPORTES] BLOQUEADO %s: %s", seller, exc)
+    reports_root = report_batch_dir(cfg, run)
+    reports_root.mkdir(parents=True, exist_ok=True)
+    generation_started = time.perf_counter()
+    for seller, rows in grouped.items():
+        meta = source_meta[seller]
+        out = reports_root / f"{filename_seller_name(seller)} {run.date_short}.xlsx"
+        cache_key = _cache_key(seller, run, meta["hashes"], actual_prompt, actual_template)
 
-        result["performance"]["generation_seconds"] = round(time.perf_counter() - generation_started, 3)
-        result["performance"]["total_seconds"] = round(time.perf_counter() - started, 3)
-        return result
-    finally:
-        close_excel(excel)
+        if (not run.dry_run) and cfg.get("reportes", {}).get("cache_enabled", True):
+            cached = state.get_cached_report(cache_key)
+            if cached:
+                cached_path = Path(cached["report_path"])
+                if cached_path.exists() and sha256_file(cached_path) == cached["report_sha256"]:
+                    if cached_path.resolve() != out.resolve():
+                        shutil.copy2(cached_path, out)
+                    result["reports"][seller] = str(out)
+                    result["seller_audits"][seller] = {"cache": "reused", "source_files": meta["files"]}
+                    logger.info("[REPORTES] CACHE %-28s -> %s", seller, cached_path.name)
+                    continue
+
+        seller_started = time.perf_counter()
+        try:
+            output, audit, error = _process_one_seller(
+                seller, rows, meta, safety, template, out,
+                {"selected_run_date": run.date_ddmmyyyy, "cache": "generated"},
+            )
+            if audit is not None:
+                result["seller_audits"][seller] = audit
+            if error:
+                result["blocked"].append({"seller": seller, "reason": error})
+                if out.exists():
+                    quarantine = run.work_dir / "errores" / out.name
+                    quarantine.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(out), str(quarantine))
+            elif output is not None:
+                report_hash = sha256_file(output)
+                result["reports"][seller] = str(output)
+                if not run.dry_run:
+                    state.save_cached_report(cache_key, seller, run.date_ddmmyyyy, output, report_hash)
+                logger.info("[REPORTES] OK %-28s -> %s (%.2fs)", seller, output.name, time.perf_counter() - seller_started)
+        except Exception as exc:
+            result["blocked"].append({"seller": seller, "reason": str(exc)})
+            logger.error("[REPORTES] BLOQUEADO %s: %s", seller, exc)
+
+    result["performance"]["generation_seconds"] = round(time.perf_counter() - generation_started, 3)
+    result["performance"]["total_seconds"] = round(time.perf_counter() - started, 3)
+    return result

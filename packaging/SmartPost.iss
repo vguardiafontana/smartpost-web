@@ -60,27 +60,3 @@ begin
     end;
   end;
 end;
-
-function ExcelRegistered(): Boolean;
-var
-  Value: String;
-begin
-  Result := RegQueryStringValue(HKCR, 'Excel.Application\CLSID', '', Value);
-  if not Result then
-    Result := RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\App Paths\excel.exe', '', Value);
-  if not Result then
-    Result := RegQueryStringValue(HKLM, 'Software\Microsoft\Windows\CurrentVersion\App Paths\excel.exe', '', Value);
-end;
-
-function InitializeSetup(): Boolean;
-begin
-  Result := True;
-  if not ExcelRegistered() and not WizardSilent() then
-  begin
-    MsgBox(
-      'SmartPost se puede instalar, pero no se detectó Microsoft Excel de escritorio.' + #13#10 + #13#10 +
-      'Excel es necesario para generar los reportes oficiales. Podés continuar la instalación y luego instalar/activar Excel.',
-      mbInformation, MB_OK
-    );
-  end;
-end;

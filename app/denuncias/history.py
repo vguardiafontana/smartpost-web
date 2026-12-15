@@ -32,7 +32,9 @@ def save_history(pdf_path, shipments, cfg):
 
 def downloaded_reports(folder):
     entries = []
-    for pdf in Path(folder).glob("*.pdf"):
+    for pdf in Path(folder).rglob("*.pdf"):
+        if any(part.startswith('.pw_download_') for part in pdf.parts):
+            continue
         entry = {}
         try:
             entry = json.loads(pdf.with_suffix(".smartpost.json").read_text(encoding="utf-8"))

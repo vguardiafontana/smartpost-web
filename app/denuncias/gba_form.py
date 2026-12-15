@@ -1219,7 +1219,8 @@ async def submit_gba_denuncia(
     """
     dcfg = cfg.get("denuncias") or {}
     url = str(dcfg.get("gba_url") or "https://seguridad.gba.gob.ar/#/robo-otros")
-    output_dir = resolve_path(cfg, "denuncias_output")
+    from app.core.output_folders import new_export_batch
+    output_dir = new_export_batch(resolve_path(cfg, "denuncias_output"), 'Prueba' if dry_run else 'Denuncia')
     output_dir.mkdir(parents=True, exist_ok=True)
     download_spool = output_dir / (".pw_download_" + datetime.now().strftime("%Y%m%d_%H%M%S_%f"))
     download_spool.mkdir(parents=True, exist_ok=True)

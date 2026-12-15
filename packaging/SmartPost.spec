@@ -42,13 +42,6 @@ else:
 
 hiddenimports = []
 hiddenimports += collect_submodules("keyring.backends")
-hiddenimports += [
-    "pythoncom",
-    "pywintypes",
-    "win32com",
-    "win32com.client",
-    "win32com.server",
-]
 
 a = Analysis(
     [str(ROOT / "desktop.py")],
@@ -59,7 +52,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["tkinter", "matplotlib", "numpy", "pandas", "polars", "openpyxl"],
+    excludes=["tkinter", "matplotlib", "numpy", "pandas", "polars"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)
