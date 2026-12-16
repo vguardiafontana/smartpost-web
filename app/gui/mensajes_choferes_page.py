@@ -144,11 +144,6 @@ class DriverMessagesPage(QWidget):
     def search_done(self, ok, rows, detail):
         if not ok: self.status.setText('No se pudo realizar la búsqueda.'); QMessageBox.warning(self, 'Error', detail); return
         self.rows = list(rows)
-        for row in self.rows:
-            options = row.get('distribuidor_telefonos') or []
-            if len(options) > 1:
-                row['distribuidor_telefono'] = ''
-                row['telefono_fuente'] = 'Elegí Teléfono o Celular'
         self.orders.setRowCount(len(self.rows))
         for row_index, row in enumerate(self.rows):
             for column_index, (key, _, _) in enumerate(self.columns):

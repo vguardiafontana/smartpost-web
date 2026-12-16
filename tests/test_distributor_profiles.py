@@ -92,3 +92,23 @@ def test_guide_search_uses_related_profile_without_changing_assigned_driver(tmp_
     assert rows[0]['distribuidor_telefono'] == '1123456789'
     assert rows[0]['chofer_verificado'] is True
     assert 'PRAM' in rows[0]['telefono_fuente']
+
+
+def test_prefer_mobile_and_fallback_to_valid_landline_field():
+    from app.busqueda_guias.service import _distributor_from_excel_values, _extract_distributor_phone
+    headers = ['codigo', 'telefono', 'celular']
+    for mobile, expected in [('1123456789', '1123456789'), ('-', '1134567890'), ('', '1134567890')]:
+        record = _distributor_from_excel_values(headers, ['12345678A', '1134567890', mobile])
+        assert record['phone'] == expected
+        assert _extract_distributor_phone(record) == expected
+        matches = related_phones('12345678P', 'Rosa Paulina', [record])
+        assert [item['numero'] for item in matches] == [expected]
+
+
+def test_suffix_without_dash_and_name_only_fallback():
+    from app.busqueda_guias.service import _parse_distributor_text
+    assert _parse_distributor_text('12345678P Rosa, Paulina') == ('12345678', 'Rosa, Paulina')
+    rows = [{'nombre': 'Paulina', 'apellido': 'Rósa PR PM', 'celular': '1123456789'},
+            {'nombre': 'Paula', 'apellido': 'Rosa', 'telefono': '1134567890'}]
+    assert [m['numero'] for m in related_phones('12345678A', 'Rosa, Paulina', rows)] == ['1123456789']
+    assert not related_phones('', 'Rosa, Paulina Maria', rows)

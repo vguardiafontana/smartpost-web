@@ -10,7 +10,7 @@ from app.descarga.auth import ensure_authenticated, extract_csrf_token
 from app.busqueda_guias.service import (_extract_distributor_rows, _extract_distributor_phone, _first,
                                          _download_distributor_excel_index, _related_distributor_rows)
 from app.busqueda_guias.distributor_profiles import related_phones
-from app.mensajes_choferes.telefonos import opciones_telefono
+from app.mensajes_choferes.telefonos import opciones_telefono, primer_valido
 
 
 async def buscar_distribuidores(cfg, consulta):
@@ -34,7 +34,7 @@ async def buscar_distribuidores(cfg, consulta):
             if response and response.status >= 400:
                 raise RuntimeError('No pude abrir el padrón de distribuidores en Epresis.')
             csrf = await extract_csrf_token(page)
-            field = 'dni' if re.fullmatch(r'[\d.\s]+', query) else 'apellido'
+            field = 'dni' if re.fullmatch(r'[\d.\s]+[PA]?', query, re.I) else 'apellido'
             terms = [re.sub(r'\D', '', query)] if field == 'dni' else list(dict.fromkeys(
                 word.strip(',') for word in query.split() if word.strip(',')))
             results = []
@@ -55,20 +55,21 @@ async def buscar_distribuidores(cfg, consulta):
                 for row in _extract_distributor_rows(data):
                     name = ' '.join(str(row.get(k) or '').strip() for k in ('nombre', 'apellido')).strip()
                     dni = _first(row.get('dni'), row.get('documento'), row.get('codigo'))
-                    phone = _first(row.get('telefono'), row.get('celular'), _extract_distributor_phone(row))
+                    phone = primer_valido(row.get('celular'), row.get('telefono'), _extract_distributor_phone(row))
                     key = (name, dni, phone)
                     if (name or dni) and key not in seen:
                         seen.add(key)
                         results.append({'name': name or 'Distribuidor', 'dni': dni, 'phone': phone,
                             'phone_options': opciones_telefono(row.get('telefono'), row.get('celular'), 'grilla de Epresis', phone)})
-            if api_error or any(not item['phone'] for item in results):
+            if api_error or not results or any(not item['phone'] for item in results):
                 directory = await _download_distributor_excel_index(page, context, settings, logger)
-                if api_error:
-                    if not directory:
+                if api_error or not results:
+                    if api_error and not directory:
                         raise RuntimeError(f'No pude consultar el padrón de Epresis (HTTP {api_error}) ni descargar su lista de distribuidores.')
                     tokens = [word.casefold().strip(',') for word in query.split() if word.strip(',')]
                     query_dni = re.sub(r'\D', '', query)
-                    for dni, item in directory.items():
+                    entries = ((row["dni"], row) for row in directory.records) if hasattr(directory, "records") else directory.items()
+                    for dni, item in entries:
                         name = item.get('name', '').strip()
                         matches = (query_dni in dni if field == 'dni' else
                                    all(token in name.casefold() for token in tokens))

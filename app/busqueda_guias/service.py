@@ -8,6 +8,8 @@ from typing import Any
 
 from playwright.async_api import async_playwright
 
+from app.mensajes_choferes.telefonos import primer_valido
+from app.busqueda_guias.distributor_profiles import documento, related_phones
 from app.core.runtime_paths import chromium_options
 from app.core.config import epresis_settings, resolve_path
 from app.descarga.epresis_api import EpresisAPI
@@ -86,7 +88,7 @@ def _distributor_from_excel_values(headers: list[Any], values: list[Any]) -> dic
         return ""
 
     codigo = val("codigo", "dni", "documento")
-    dni = re.sub(r"\D", "", codigo)
+    dni = documento({"codigo": codigo, "dni": val("dni"), "documento": val("documento")})
     telefono = val("telefono", "telefono_1", "tel")
     celular = val("celular", "movil", "mobile")
     nombre = val("nombre")
@@ -98,7 +100,7 @@ def _distributor_from_excel_values(headers: list[Any], values: list[Any]) -> dic
         "apellido": apellido,
         "telefono": telefono,
         "celular": celular,
-        "phone": telefono or celular,
+        "phone": primer_valido(celular, telefono),
         "name": " ".join(x for x in (nombre, apellido) if x).strip(),
     }
 
@@ -267,7 +269,7 @@ async def _scrape_distributor_show(page, url: str, timeout_ms: int) -> dict[str,
     merged = {**{str(k): str(v) for k, v in (labeled or {}).items()}, **{str(k): str(v) for k, v in (extra or {}).items()}}
     telefono = _first(_pick_labeled(merged, "Teléfono", "Telefono", "Tel."), merged.get("telefono"))
     celular = _first(_pick_labeled(merged, "Celular", "Móvil", "Movil"), merged.get("celular"))
-    phone = _first(telefono, celular)
+    phone = primer_valido(celular, telefono)
     dni = _first(_pick_labeled(merged, "DNI", "Documento"), merged.get("dni"))
     name = " ".join(x for x in [
         _first(_pick_labeled(merged, "Nombre"), merged.get("nombre")),
@@ -431,10 +433,10 @@ def _extract_distributor_phone(row: Any) -> str:
     """Extrae teléfono/celular aun cuando Epresis anida o devuelve filas HTML."""
     if isinstance(row, str):
         parsed = _distributor_from_html_row(row)
-        return _first(parsed.get("telefono"), parsed.get("celular"))
+        return primer_valido(parsed.get("celular"), parsed.get("telefono"))
     if isinstance(row, (tuple, list)) and row and not any(isinstance(v, (dict, list)) for v in row):
         parsed = _distributor_from_cells(list(row))
-        return _first(parsed.get("telefono"), parsed.get("celular"))
+        return primer_valido(parsed.get("celular"), parsed.get("telefono"))
     if not isinstance(row, (dict, list)):
         return ""
 
@@ -460,7 +462,7 @@ def _extract_distributor_phone(row: Any) -> str:
                 walk(value)
 
     walk(row)
-    return candidates[0] if candidates else ""
+    return primer_valido(row.get("celular"), row.get("telefono"), *candidates) if isinstance(row, dict) else primer_valido(*candidates)
 
 
 def _normalize_distributor_row(row: Any) -> dict:
@@ -636,9 +638,10 @@ def _parse_distributor_text(value: str) -> tuple[str, str]:
         # Epresis suele mostrar APELLIDO..., NOMBRE. Lo dejamos legible sin inventar orden.
         return m.group(1), name
     dni = ""
-    mdni = re.search(r"\b(\d{7,8})\b", text)
+    mdni = re.search(r"\b(\d{7,8})\s*[PA]?\b", text, flags=re.I)
     if mdni:
         dni = mdni.group(1)
+        text = (text[:mdni.start()] + " " + text[mdni.end():]).strip(" ,-")
     return dni, text
 
 
@@ -731,7 +734,7 @@ async def _search_distributor(context, page, settings: dict, csrf: str, distribu
                 page, base, path, dni, logger, int(settings.get("request_timeout_ms", 30000))
             )
             if ui_row:
-                ui_phone = _first(ui_row.get("telefono"), ui_row.get("celular"))
+                ui_phone = primer_valido(ui_row.get("celular"), ui_row.get("telefono"))
                 ui_name = " ".join(x for x in [_s(ui_row.get("nombre")), _s(ui_row.get("apellido"))] if x).strip() or name
                 if ui_phone:
                     return {"dni": _first(ui_row.get("dni"), dni), "name": ui_name, "phone": ui_phone,
@@ -750,10 +753,10 @@ async def _search_distributor(context, page, settings: dict, csrf: str, distribu
                 matches = exact
         row = _normalize_distributor_row(matches[0])
 
-        rdni = _first(row.get("dni"), row.get("documento"), dni)
+        rdni = documento(row)
         rname = " ".join(x for x in [_s(row.get("nombre")), _s(row.get("apellido"))] if x).strip() or name
-        phone = _first(
-            row.get("telefono"), row.get("celular"), row.get("telefono_celular"),
+        phone = primer_valido(
+            row.get("celular"), row.get("telefono"), row.get("telefono_celular"),
             row.get("movil"), row.get("phone"), row.get("whatsapp"),
             _extract_distributor_phone(row),
         )
@@ -765,7 +768,7 @@ async def _search_distributor(context, page, settings: dict, csrf: str, distribu
                     page, base, path, dni, logger, int(settings.get("request_timeout_ms", 30000))
                 )
                 if ui_row:
-                    phone = _first(ui_row.get("telefono"), ui_row.get("celular"))
+                    phone = primer_valido(ui_row.get("celular"), ui_row.get("telefono"))
                     rdni = _first(ui_row.get("dni"), rdni)
                     ui_name = " ".join(x for x in [_s(ui_row.get("nombre")), _s(ui_row.get("apellido"))] if x).strip()
                     rname = ui_name or rname
@@ -781,9 +784,9 @@ async def _search_distributor(context, page, settings: dict, csrf: str, distribu
                 show_url = base + f"/distribuidores/show/{dist_id}"
                 await page.goto(show_url, wait_until="domcontentloaded", timeout=int(settings.get("request_timeout_ms", 30000)))
                 labeled = await _scrape_labeled_values(page)
-                phone = _first(
-                    _pick_labeled(labeled, "Teléfono", "Telefono", "Tel."),
+                phone = primer_valido(
                     _pick_labeled(labeled, "Celular", "Móvil", "Movil"),
+                    _pick_labeled(labeled, "Teléfono", "Telefono", "Tel."),
                 )
             except Exception as exc:
                 logger.warning("[BUSQUEDA] No pude leer la ficha del distribuidor %s: %s", dist_id, exc)
@@ -1186,7 +1189,8 @@ async def search_shipments(cfg: dict, identifiers: list[str], logger, *, for_lab
 
                     dist_raw = details.get("distribuidor_raw", "")
                     parsed_dni, parsed_name = _parse_distributor_text(dist_raw)
-                    dni_key = re.sub(r"\D", "", parsed_dni)
+                    ref_dni, ref_name = _parse_distributor_text(distributor_ref.get("name", ""))
+                    dni_key = parsed_dni or ref_dni
 
                     # Fuente principal: la ficha REAL enlazada desde el nombre del distribuidor
                     # dentro del show de la guía. Así usamos el ID exacto de Epresis.
@@ -1202,7 +1206,7 @@ async def search_shipments(cfg: dict, identifiers: list[str], logger, *, for_lab
                         except Exception as exc:
                             logger.warning("[BUSQUEDA] No pude leer ficha distribuidor %s: %s", dist_url, exc)
 
-                    dni_key = dni_key or re.sub(r'\D', '', str(direct_dist.get('dni') or ''))
+                    dni_key = dni_key or documento(direct_dist)
 
                     if not direct_dist.get("phone") and dni_key and distributor_excel_index is None:
                         distributor_excel_index = await _download_distributor_excel_index(page, context, settings, logger)
@@ -1230,23 +1234,18 @@ async def search_shipments(cfg: dict, identifiers: list[str], logger, *, for_lab
 
                     # Si la ficha asignada no tiene teléfono, contrastar los
                     # demás perfiles por DNI o por nombre completo compatible.
-                    from app.busqueda_guias.distributor_profiles import related_phones
-                    from app.mensajes_choferes.service import normalize_phone
-                    try:
-                        normalize_phone(dist.get('phone') or '')
-                        usable_phone = True
-                    except ValueError:
-                        usable_phone = False
+                    usable_phone = bool(dist.get("phone"))
                     alternative_options = []
                     alternative_exact_dni = False
                     if not usable_phone:
-                        _, guide_name = _parse_distributor_text(distributor_ref.get('name') or dist_raw)
-                        guide_name = guide_name or direct_dist.get('name') or parsed_name
+                        guide_name = ref_name or parsed_name or direct_dist.get('name', '')
                         cache_key = (dni_key, guide_name)
                         if cache_key not in distributor_cache:
-                            rows = await _related_distributor_rows(context, settings, csrf, dni_key, guide_name, logger)
                             records = getattr(distributor_excel_index, 'records', [])
-                            candidates = related_phones(dni_key, guide_name, [*rows, *records])
+                            candidates = related_phones(dni_key, guide_name, records)
+                            if not candidates or not candidates[0]['dni_exacto']:
+                                rows = await _related_distributor_rows(context, settings, csrf, dni_key, guide_name, logger)
+                                candidates = related_phones(dni_key, guide_name, [*rows, *records])
                             if not candidates and distributor_excel_index is None:
                                 distributor_excel_index = await _download_distributor_excel_index(page, context, settings, logger)
                                 candidates = related_phones(dni_key, guide_name, getattr(distributor_excel_index, 'records', []))

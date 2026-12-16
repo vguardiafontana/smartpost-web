@@ -44,7 +44,7 @@ def test_phone_rejects_incomplete_foreign_and_extension():
             normalize_phone(raw)
 
 
-def test_chofer_con_dos_numeros_debe_elegir(monkeypatch):
+def test_chofer_con_dos_numeros_mantiene_seleccion(monkeypatch):
     from PySide6.QtWidgets import QApplication
     from app.gui.mensajes_choferes_page import DriverMessagesPage
     import app.gui.mensajes_choferes_page as module
@@ -58,7 +58,8 @@ def test_chofer_con_dos_numeros_debe_elegir(monkeypatch):
     ]
     page = DriverMessagesPage()
     page.search_done(True, [item], '')
-    assert not page.send.isEnabled()
+    assert page.send.isEnabled()
+    assert page.phone_choice.currentIndex() == 1
     page.phone_choice.setCurrentIndex(2)
     assert page.driver_phone.text() == '011 15 3456 7890'
     assert page.rows[0]['telefono_fuente'] == 'Celular · ficha del distribuidor'

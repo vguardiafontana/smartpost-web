@@ -103,9 +103,14 @@ class DistribuidorPage(QWidget):
             self.phone_choice.addItem(f"{option['origen']}: {option['numero']}", option)
         if not options:
             self.phone_choice.addItem('Ingresá un número', None)
+        selected = (row or {}).get('phone') or (options[0]['numero'] if len(options) == 1 else '')
+        for index in range(self.phone_choice.count()):
+            if (self.phone_choice.itemData(index) or {}).get('numero') == selected:
+                self.phone_choice.setCurrentIndex(index)
+                break
         self.phone_choice.blockSignals(False)
         self.phone_choice.setEnabled(bool(row and options))
-        self.phone.setText(options[0]['numero'] if len(options) == 1 else '')
+        self.phone.setText(selected)
         self.update_button()
 
     def phone_choice_changed(self, _index):

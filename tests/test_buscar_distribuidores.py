@@ -29,3 +29,7 @@ def test_busca_en_padron_si_epresis_devuelve_500(monkeypatch, tmp_path):
     assert rows[0]['dni'] == '30123456'
     assert rows[0]['phone']
     context.close.assert_awaited_once()
+    for suffix in ('P', 'A'):
+        rows = asyncio.run(distribuidores.buscar_distribuidores({}, '30123456' + suffix))
+        assert rows[0]['dni'] == '30123456'
+        assert rows[0]['phone'] == '011 15 2345 6789'
