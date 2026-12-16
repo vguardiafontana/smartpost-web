@@ -336,3 +336,12 @@ def apply_saved_driver_profile(cfg: dict, driver: Driver) -> Driver:
         if not getattr(driver, key) and saved.get(key):
             setattr(driver, key, str(saved[key]))
     return driver
+
+
+def estimated_birth_year(dni: str) -> str:
+    """Aproximación solicitada; no representa una fecha verificada."""
+    digits = re.sub(r'\D', '', str(dni or ''))
+    if len(digits) != 8:
+        return ''
+    prefix = int(digits[:2])
+    return str(2006 + prefix - 47) if 10 <= prefix <= 99 else ''

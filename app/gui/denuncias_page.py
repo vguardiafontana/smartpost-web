@@ -128,11 +128,13 @@ class DenunciasPage(QWidget):
         driver_box = QGroupBox("Datos detectados del chofer")
         df = QFormLayout(driver_box)
         self.surname = QLineEdit(); self.name = QLineEdit(); self.dni = QLineEdit()
-        self.birth = QLineEdit(); self.birth.setPlaceholderText("Solo si Epresis no lo tiene: DD/MM/AAAA")
+        self.birth = QLineEdit(); self.birth.setPlaceholderText("DD/MM/AAAA")
+        self.birth_year_hint = QLabel("")
         self.gender = QComboBox(); self.gender.addItems(["", "Masculino", "Femenino"])
         self.phone_prefix = QLineEdit(); self.phone = QLineEdit(); self.email = QLineEdit()
         df.addRow("Apellido:", self.surname); df.addRow("Nombre:", self.name); df.addRow("DNI:", self.dni)
         df.addRow("Fecha de nacimiento:", self.birth); df.addRow("Género:", self.gender)
+        df.addRow("Año estimado:", self.birth_year_hint)
         phone_row = QWidget(); ph = QHBoxLayout(phone_row); ph.setContentsMargins(0,0,0,0)
         self.phone_prefix.setPlaceholderText("Prefijo"); self.phone.setPlaceholderText("Número")
         ph.addWidget(self.phone_prefix, 1); ph.addWidget(self.phone, 3)
@@ -235,6 +237,14 @@ class DenunciasPage(QWidget):
 
     def _clear_all(self):
         self.bulk_input.clear(); self.shipments = []; self._prepared_denuncia = None; self._lookup_queries = []; self.table.setRowCount(0); self.narrative.clear(); self.logs.clear()
+        self._clear_detected_fields()
+
+    def _clear_detected_fields(self):
+        for field in (self.surname, self.name, self.dni, self.birth, self.phone_prefix, self.phone,
+                      self.email, self.partido, self.locality, self.street, self.number, self.corner, self.location_detail):
+            field.clear()
+        self.gender.setCurrentIndex(0)
+        self.birth_year_hint.clear()
 
     def _entries(self):
         return [{"query": value, "seller": ""} for value in parse_identifiers(self.bulk_input.toPlainText())]
@@ -266,6 +276,10 @@ class DenunciasPage(QWidget):
         if not entries:
             QMessageBox.warning(self, "Faltan pedidos", "Pegá al menos un número de guía, remito o Guía Agente.")
             return
+        self.shipments = []
+        self.table.setRowCount(0)
+        self.narrative.clear()
+        self._clear_detected_fields()
         self._lookup_queries = [entry['query'] for entry in entries]
         self._prepared_denuncia = {'filename': 'Pedidos buscados', 'prepared': True,
                                     'queries': list(self._lookup_queries), 'sellers': []}
@@ -309,6 +323,9 @@ class DenunciasPage(QWidget):
 
         self.surname.setText(str(driver.get("surname", ""))); self.name.setText(str(driver.get("name", "")))
         self.dni.setText(str(driver.get("dni", ""))); self.birth.setText(str(driver.get("birth_date", "")))
+        from app.denuncias.service import estimated_birth_year
+        year = estimated_birth_year(driver.get('dni', ''))
+        self.birth_year_hint.setText(f'{year} (estimado, verificá el dato)' if year else 'No disponible')
         idx = self.gender.findText(str(driver.get("gender", "")))
         if idx >= 0: self.gender.setCurrentIndex(idx)
         self.phone_prefix.setText(str(driver.get("phone_prefix", ""))); self.phone.setText(str(driver.get("phone_number", "")))

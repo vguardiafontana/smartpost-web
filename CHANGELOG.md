@@ -20,6 +20,7 @@ Los cambios relevantes de SmartPost se documentan aquí. Desktop utiliza una ver
 
 ### Correcciones
 
+- Denuncias limpia los datos anteriores al buscar otra tanda y muestra un año de nacimiento estimado a partir del DNI.
 - Recuperación ante desconexiones temporales de WhatsApp sin solicitar una vinculación innecesaria.
 - Inicio y vinculación más robustos en equipos nuevos.
 - Validación de confirmaciones de envío y recuperación de consultas previas sin duplicar mensajes.
