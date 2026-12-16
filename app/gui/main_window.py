@@ -100,7 +100,7 @@ class MainWindow(QMainWindow):
         self._update_manual = False
         if status == 'ready':
             self._pending_update = path
-            message = 'Actualización descargada: se instalará al cerrar SmartPost.'
+            message = 'Actualización descargada: al cerrar SmartPost comenzará la instalación. Esperá a que termine; se volverá a abrir automáticamente.'
             self.statusBar().showMessage(message)
             if manual:
                 QMessageBox.information(self, 'Actualizaciones', message)

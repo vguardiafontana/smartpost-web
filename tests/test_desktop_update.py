@@ -37,3 +37,18 @@ def test_downloads_verified_new_release(tmp_path, monkeypatch):
 def test_rejects_malformed_version():
     with pytest.raises(ValueError):
         updater.version_tuple('3.0.1.1; ejecutar')
+
+
+def test_installer_runs_after_exit_and_reopens_only_after_success(monkeypatch):
+    import base64
+    from unittest.mock import Mock
+    launch = Mock()
+    monkeypatch.setattr(updater.subprocess, 'Popen', launch)
+    monkeypatch.setattr(updater.sys, 'executable', r'C:\SmartPost\SmartPost.exe')
+    updater.install_after_exit(r'C:\Temp\actualización.exe')
+    args = launch.call_args.args[0]
+    script = base64.b64decode(args[-1]).decode('utf-16le')
+    assert script.index('Wait-Process') < script.index('Start-Process')
+    assert "'/SILENT'" in script and "'/VERYSILENT'" not in script
+    assert script.index('if ($p.ExitCode -ne 0)') < script.rindex('Start-Process -FilePath')
+    assert 'catch' in script and 'MessageBox' in script

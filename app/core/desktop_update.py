@@ -91,17 +91,22 @@ def installed_version():
 
 
 def install_after_exit(installer):
-    """Run the verified installer after this process exits, without a console."""
+    """Run the verified installer after this process exits, then reopen the app."""
     def quote(value):
         return "'" + str(value).replace("'", "''") + "'"
     destination = str(Path(sys.executable).resolve().parent)
-    script = (f"Wait-Process -Id {os.getpid()} -ErrorAction SilentlyContinue; "
+    executable = str(Path(sys.executable).resolve())
+    error_log = str(Path(tempfile.gettempdir()) / 'SmartPost-actualizacion-error.txt')
+    script = ("$ErrorActionPreference = 'Stop'; try { "
+              f"Wait-Process -Id {os.getpid()} -ErrorAction SilentlyContinue; "
               f"$p = Start-Process -FilePath {quote(installer)} -ArgumentList "
-              f"@('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',"
-              f"('/DIR=' + [char]34 + {quote(destination)} + [char]34)) -WindowStyle Hidden -Wait -PassThru; "
-              "if ($p.ExitCode -ne 0) { Add-Type -AssemblyName PresentationFramework; "
-              "[System.Windows.MessageBox]::Show('No pude instalar la actualización de SmartPost. Descargá el instalador desde GitHub.') } "
-              f"else {{ Remove-Item -LiteralPath {quote(installer)} -Force -ErrorAction SilentlyContinue }}")
+              f"@('/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',"
+              f"('/DIR=' + [char]34 + {quote(destination)} + [char]34)) -Wait -PassThru; "
+              "if ($p.ExitCode -ne 0) { throw ('Instalador: código ' + $p.ExitCode) }; "
+              f"Start-Process -FilePath {quote(executable)}; "
+              f"Remove-Item -LiteralPath {quote(installer)} -Force -ErrorAction SilentlyContinue; "
+              f"}} catch {{ $_ | Out-String | Set-Content -LiteralPath {quote(error_log)} -Encoding UTF8; Add-Type -AssemblyName PresentationFramework; "
+              "[System.Windows.MessageBox]::Show('No pude instalar la actualización de SmartPost. Descargá el instalador desde GitHub.'); }")
     encoded = base64.b64encode(script.encode('utf-16le')).decode('ascii')
     subprocess.Popen(['powershell.exe', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
                      creationflags=subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS,
