@@ -97,7 +97,7 @@ def test_simulated_batch_journals_and_stops_after_uncertain_result(tmp_path, mon
 
 def test_template_persistence_preserves_deleted_defaults():
     from app.mensajes_choferes.service import initial_templates
-    assert len(initial_templates({})) == 2
+    assert len(initial_templates({})) == 3
     assert initial_templates({'mensajes_choferes': {'plantillas': []}}) == []
 
 
@@ -317,3 +317,20 @@ def test_ui_send_runs_actual_playwright_against_simulated_chat(monkeypatch, tmp_
     state = StateDB(tmp_path / 'state.sqlite')
     assert state.driver_history()[0]['status'] == 'sent'
     state.close(); page.close()
+
+
+def test_new_visit_template_added_once_to_existing_config(monkeypatch):
+    from app.mensajes_choferes.service import ensure_visit_template, initial_templates
+    from app.core import config
+    saved = []
+    monkeypatch.setattr(config, 'save_config', lambda cfg: saved.append(True))
+    cfg = {'mensajes_choferes': {'plantillas': [dict(DEFAULT_TEMPLATES[0])]}}
+    ensure_visit_template(cfg)
+    assert len(initial_templates(cfg)) == 2
+    text = render(initial_templates(cfg)[-1], [row()])
+    assert 'cliente indica que hubo una visita' in text
+    assert '12345' in text and '¿Qué pasó con el pedido?' in text
+    cfg['mensajes_choferes']['plantillas'].pop()
+    ensure_visit_template(cfg)
+    assert len(initial_templates(cfg)) == 1
+    assert len(saved) == 1

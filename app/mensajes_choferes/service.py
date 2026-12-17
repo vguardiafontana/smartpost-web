@@ -20,7 +20,22 @@ DEFAULT_TEMPLATES = [
     {'id': 'entregado', 'nombre': 'Figura entregado, pero el cliente dice que no recibió',
      'individual': 'Buenas, te hablamos de smartpost por el pedido {pedido}\n{detalle}\nFigura como entregado y el cliente no recibió. A quien entregaron?',
      'agrupado': 'Buenas, te hablamos de smartpost por los siguientes pedidos:\n{pedidos}\nFigura como entregado y el cliente no recibió. A quien entregaron?', 'required': ['pedido']},
+    {'id': 'visita_cliente_en_domicilio', 'nombre': 'Visita · cliente en domicilio',
+     'individual': 'Buenas, te hablamos de smartpost por el pedido {pedido}\n{detalle}\nEl cliente indica que hubo una visita y estuvo todo el día en el domicilio y no lo llamaron. ¿Qué pasó con el pedido?',
+     'agrupado': 'Buenas, te hablamos de smartpost por los siguientes pedidos:\n{pedidos}\nEl cliente indica que hubo una visita y estuvo todo el día en el domicilio y no lo llamaron. ¿Qué pasó con el pedido?', 'required': ['pedido']},
 ]
+
+
+def ensure_visit_template(cfg):
+    from app.core.config import save_config
+    data = cfg.get('mensajes_choferes')
+    if data is None or data.get('visita_incorporada'):
+        return
+    templates = data.setdefault('plantillas', deepcopy(DEFAULT_TEMPLATES))
+    if not any(item.get('id') == 'visita_cliente_en_domicilio' for item in templates):
+        templates.append(deepcopy(DEFAULT_TEMPLATES[-1]))
+    data['visita_incorporada'] = True
+    save_config(cfg)
 
 
 def initial_templates(cfg):
@@ -31,7 +46,9 @@ def initial_templates(cfg):
 def save_templates(templates):
     from app.core.config import load_config, save_config
     cfg = load_config()
-    cfg.setdefault('mensajes_choferes', {})['plantillas'] = deepcopy(templates)
+    data = cfg.setdefault('mensajes_choferes', {})
+    data['plantillas'] = deepcopy(templates)
+    data['visita_incorporada'] = True
     save_config(cfg)
 
 

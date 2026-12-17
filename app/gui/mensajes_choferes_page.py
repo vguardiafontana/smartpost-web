@@ -16,7 +16,7 @@ from app.gui.workers import BusquedaGuiasWorker
 from app.gui.busqueda_guias_page import BusquedaGuiasPage, CopyableTableWidget
 from app.gui.message_templates_dialog import MessageTemplatesDialog
 from app.gui.splitters import panel_splitter
-from app.mensajes_choferes.service import initial_templates, prepare, send_batch
+from app.mensajes_choferes.service import ensure_visit_template, initial_templates, prepare, send_batch
 
 
 class SendWorker(QObject):
@@ -60,6 +60,9 @@ class DriverMessagesPage(QWidget):
         self.templates = QComboBox()
         self.templates.currentIndexChanged.connect(self.template_changed)
         template_row.addWidget(self.templates, 1)
+        self.manage_button = QPushButton('Crear o editar mensajes')
+        self.manage_button.clicked.connect(self.manage_templates)
+        template_row.addWidget(self.manage_button)
         layout.addLayout(template_row)
 
         self.status = QLabel('Ingresá un pedido para comenzar.')
@@ -117,7 +120,9 @@ class DriverMessagesPage(QWidget):
         self.reload_templates()
 
     def reload_templates(self):
-        self.template_data = initial_templates(load_config()); self.templates.clear()
+        cfg = load_config()
+        ensure_visit_template(cfg)
+        self.template_data = initial_templates(cfg); self.templates.clear()
         self.templates.addItems([item['nombre'] for item in self.template_data])
 
     def manage_templates(self):
