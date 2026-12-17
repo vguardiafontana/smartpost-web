@@ -15,7 +15,8 @@ def test_manual_update_results_are_visible(monkeypatch):
     MainWindow._update_finished(window, 'ready', 'instalador.exe')
     assert window._pending_update == 'instalador.exe'
     assert not window._update_running
-    assert 'cerrar' in info.call_args.args[2]
+    assert 'cerrá smartpost' in info.call_args.args[2].lower()
+    assert 'instalación terminada' in info.call_args.args[2].lower()
 
     window._update_manual = True
     MainWindow._update_finished(window, 'current', '')
