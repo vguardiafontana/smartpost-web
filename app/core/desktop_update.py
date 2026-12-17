@@ -26,8 +26,8 @@ def _open(url):
     return urlopen(Request(url, headers={'User-Agent': 'SmartPost-Desktop', 'Accept': 'application/vnd.github+json'}), timeout=30)
 
 
-def download_update(current_version, folder):
-    """Download a newer published release and verify its published checksum."""
+def check_update(current_version):
+    """Return metadata for a newer published release."""
     with _open(RELEASE_API) as response:
         release = json.load(response)
     tag = release.get('tag_name', '')
@@ -41,6 +41,15 @@ def download_update(current_version, folder):
     checksum_url, installer_url = assets['SHA256SUMS.txt'], assets['SmartPost_Instalador.exe']
     if not checksum_url.startswith(prefix) or not installer_url.startswith(prefix):
         raise ValueError('Los archivos de actualización no pertenecen a SmartPost')
+    return {'version': version, 'checksum_url': checksum_url, 'installer_url': installer_url}
+
+
+def download_update(current_version, folder, release=None):
+    release = release or check_update(current_version)
+    if not release:
+        return None
+    version = release['version']
+    checksum_url, installer_url = release['checksum_url'], release['installer_url']
     with _open(checksum_url) as response:
         checksum = response.read(4096).decode('ascii').strip()
     match = re.fullmatch(r'([0-9a-fA-F]{64})\s+\*?SmartPost_Instalador\.exe', checksum)
@@ -91,11 +100,14 @@ def installed_version():
 
 
 def install_after_exit(installer):
-    """Run the verified installer after this process exits, then reopen the app."""
+    """Run the verified installer after this process exits and report the outcome."""
     def quote(value):
         return "'" + str(value).replace("'", "''") + "'"
+    match = re.fullmatch(r'SmartPost-actualizacion-(\d+\.\d+\.\d+\.\d+)-[0-9a-f]{16}\.exe', Path(installer).name)
+    if not match:
+        raise ValueError('El archivo de actualización no es válido')
+    expected_version = match.group(1)
     destination = str(Path(sys.executable).resolve().parent)
-    executable = str(Path(sys.executable).resolve())
     error_log = str(Path(tempfile.gettempdir()) / 'SmartPost-actualizacion-error.txt')
     script = ("$ErrorActionPreference = 'Stop'; try { "
               f"Wait-Process -Id {os.getpid()} -ErrorAction SilentlyContinue; "
@@ -103,7 +115,11 @@ def install_after_exit(installer):
               f"@('/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',"
               f"('/DIR=' + [char]34 + {quote(destination)} + [char]34)) -Wait -PassThru; "
               "if ($p.ExitCode -ne 0) { throw ('Instalador: código ' + $p.ExitCode) }; "
-              f"Start-Process -FilePath {quote(executable)}; "
+              f"$versionFile = Join-Path {quote(destination)} '_internal\\desktop-version.txt'; "
+              "$installed = (Get-Content -LiteralPath $versionFile -Raw).Trim(); "
+              f"if ($installed -ne {quote(expected_version)}) {{ throw 'La versión instalada no coincide con la actualización descargada' }}; "
+              "Add-Type -AssemblyName PresentationFramework; "
+              "[void][System.Windows.MessageBox]::Show('Actualización instalada correctamente. Ya podés abrir SmartPost.', 'SmartPost'); "
               f"Remove-Item -LiteralPath {quote(installer)} -Force -ErrorAction SilentlyContinue; "
               f"}} catch {{ $_ | Out-String | Set-Content -LiteralPath {quote(error_log)} -Encoding UTF8; Add-Type -AssemblyName PresentationFramework; "
               "[System.Windows.MessageBox]::Show('No pude instalar la actualización de SmartPost. Descargá el instalador desde GitHub.'); }")

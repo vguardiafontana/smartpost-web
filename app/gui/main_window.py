@@ -57,6 +57,7 @@ class MainWindow(QMainWindow):
         self._pending_update = None
         self._update_running = False
         self._update_manual = False
+        self._available_update = None
         self._update_signals = UpdateSignals(self)
         self._update_signals.finished.connect(self._update_finished)
         self._build_ui()
@@ -64,7 +65,7 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(10000, self._check_for_update)
 
     def _check_for_update(self, manual=False):
-        from app.core.desktop_update import installed_version, download_update
+        from app.core.desktop_update import installed_version, check_update
         if self._pending_update:
             if manual:
                 QMessageBox.information(self, 'Actualizaciones', 'La actualización ya está descargada. Cerrá SmartPost para instalarla.')
@@ -87,8 +88,9 @@ class MainWindow(QMainWindow):
 
         def check():
             try:
-                path = download_update(version, tempfile.gettempdir())
-                signals.finished.emit('ready' if path else 'current', str(path or ''))
+                import json
+                release = check_update(version)
+                signals.finished.emit('available' if release else 'current', json.dumps(release) if release else '')
             except Exception:
                 signals.finished.emit('error', '')
 
@@ -98,9 +100,22 @@ class MainWindow(QMainWindow):
         manual = self._update_manual
         self._update_running = False
         self._update_manual = False
-        if status == 'ready':
+        if status == 'available':
+            import json
+            self._available_update = json.loads(path)
+            self.statusBar().showMessage('Hay una actualización disponible.')
+            if manual:
+                prompt = QMessageBox(self)
+                prompt.setWindowTitle('Actualización disponible')
+                prompt.setText(f"Está disponible SmartPost {self._available_update['version']}.")
+                download = prompt.addButton('Descargar', QMessageBox.ButtonRole.AcceptRole)
+                prompt.addButton('Más tarde', QMessageBox.ButtonRole.RejectRole)
+                prompt.exec()
+                if prompt.clickedButton() == download:
+                    self._download_update()
+        elif status == 'ready':
             self._pending_update = path
-            message = 'Actualización descargada: al cerrar SmartPost comenzará la instalación. Esperá a que termine; se volverá a abrir automáticamente.'
+            message = 'Actualización descargada. Cerrá SmartPost y esperá el aviso de instalación terminada. Después podés abrirlo nuevamente.'
             self.statusBar().showMessage(message)
             if manual:
                 QMessageBox.information(self, 'Actualizaciones', message)
@@ -110,6 +125,24 @@ class MainWindow(QMainWindow):
         elif manual:
             self.statusBar().showMessage('No se pudieron buscar actualizaciones.')
             QMessageBox.warning(self, 'Actualizaciones', 'No pude buscar o descargar la actualización. Revisá tu conexión y volvé a intentar.')
+
+    def _download_update(self):
+        from app.core.desktop_update import download_update, installed_version
+        if self._update_running or not self._available_update:
+            return
+        self._update_running = True
+        self._update_manual = True
+        self.statusBar().showMessage('Descargando actualización. Podés seguir usando SmartPost…')
+        signals = self._update_signals
+        release = self._available_update
+        version = installed_version()
+        def download():
+            try:
+                path = download_update(version, tempfile.gettempdir(), release)
+                signals.finished.emit('ready', str(path))
+            except Exception:
+                signals.finished.emit('error', '')
+        threading.Thread(target=download, daemon=True, name='smartpost-download').start()
 
     def _build_ui(self):
         central = QWidget(); self.setCentralWidget(central)
@@ -485,10 +518,16 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Proceso en curso", "Esperá a que termine el proceso antes de cerrar SmartPost.")
             event.ignore()
             return
+        if self._update_running:
+            QMessageBox.information(self, 'Actualización', 'Esperá a que termine la descarga antes de cerrar SmartPost.')
+            event.ignore()
+            return
         if self._pending_update:
             from app.core.desktop_update import install_after_exit
             try:
                 install_after_exit(self._pending_update)
-            except OSError:
-                QMessageBox.warning(self, 'Actualización', 'No pude iniciar la actualización. SmartPost volverá a intentarlo la próxima vez.')
+            except (OSError, ValueError):
+                QMessageBox.warning(self, 'Actualización', 'No pude iniciar la actualización. Revisá los permisos y volvé a intentar.')
+                event.ignore()
+                return
         super().closeEvent(event)
