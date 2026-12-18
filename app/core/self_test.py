@@ -54,7 +54,11 @@ def run_self_test(report_path: str) -> int:
             assert window.stack.indexOf(window.mensajes_choferes_page) >= 0
             assert window.stack.indexOf(window.distribuidor_page) >= 0
             assert window.stack.indexOf(window.etiquetas_page) >= 0
-            assert window.mensajes_choferes_page.templates.count() == 2
+            from app.mensajes_choferes.service import DEFAULT_TEMPLATES
+            selector = window.mensajes_choferes_page.templates
+            assert [selector.itemText(i) for i in range(selector.count())] == [
+                template['nombre'] for template in DEFAULT_TEMPLATES
+            ], 'El selector de mensajes no muestra todas las plantillas predeterminadas'
             assert window.sellers_btn.text() == 'Administrar sellers'
             from app.gui.report_sellers_dialog import ReportSellersDialog
             sellers_dialog = ReportSellersDialog(window)
