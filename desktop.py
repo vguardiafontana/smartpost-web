@@ -26,6 +26,16 @@ def main() -> int:
         except (OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError):
             return 2
         return 0
+    from app.core.desktop_update import installed_version, active_executable, install_root, launch_version
+    version = installed_version()
+    if version:
+        target = active_executable(install_root(), version)
+        if target:
+            try:
+                launch_version(target)
+                return 0
+            except OSError:
+                pass  # El cliente base sigue disponible si Windows impide abrir la nueva versión.
     from app.core.config import ensure_user_config
     configure_bundled_playwright()
     pilot_warning = False
@@ -64,7 +74,13 @@ def main() -> int:
     if pilot_warning:
         QMessageBox.warning(window, "Configuración del piloto",
                             "No pude copiar todos los datos de SmartPost. Cerrá tu versión anterior y volvé a abrir el piloto.")
-    return app.exec()
+    result = app.exec()
+    if window.restart_target:
+        try:
+            launch_version(window.restart_target)
+        except OSError:
+            QMessageBox.warning(None, 'SmartPost', 'No pude reiniciar. Abrí SmartPost desde tu acceso directo.')
+    return result
 
 
 if __name__ == "__main__":

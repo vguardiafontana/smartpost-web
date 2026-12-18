@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from datetime import datetime
-import tempfile
+from pathlib import Path
 import threading
+import sys
 
 from PySide6.QtCore import Qt, QDate, QThread, QTimer, QUrl, QSize, QObject, Signal
 from PySide6.QtGui import QColor, QBrush, QDesktopServices, QIcon
 from PySide6.QtWidgets import (
-    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QDateEdit,
+    QDialog, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QDateEdit,
     QPushButton, QTextEdit, QProgressBar, QGroupBox, QGridLayout,
     QTableWidget, QTableWidgetItem, QHeaderView, QMessageBox, QStackedWidget,
     QFrame, QSizePolicy, QScrollArea, QApplication
@@ -35,6 +36,7 @@ from app.gui.etiquetas_page import EtiquetasPage
 
 class UpdateSignals(QObject):
     finished = Signal(str, str)
+    progress = Signal(int, str)
 
 
 class MainWindow(QMainWindow):
@@ -55,25 +57,33 @@ class MainWindow(QMainWindow):
         self.chat_thread = None
         self.chat_worker = None
         self._pending_update = None
+        self.restart_target = None
+        self._update_dialog = None
+        self._update_prompted = None
         self._update_running = False
         self._update_manual = False
         self._available_update = None
         self._update_signals = UpdateSignals(self)
         self._update_signals.finished.connect(self._update_finished)
+        self._update_signals.progress.connect(self._update_progress)
         self._build_ui()
         QTimer.singleShot(100, self._first_run_if_needed)
-        QTimer.singleShot(10000, self._check_for_update)
+        if '--self-test' not in sys.argv:
+            QTimer.singleShot(10000, self._check_for_update)
+            self._update_timer = QTimer(self)
+            self._update_timer.timeout.connect(self._check_for_update)
+            self._update_timer.start(4 * 60 * 60 * 1000)
 
     def _check_for_update(self, manual=False):
         from app.core.desktop_update import installed_version, check_update
-        if self._pending_update:
+        if self._update_dialog:
             if manual:
-                QMessageBox.information(self, 'Actualizaciones', 'La actualización ya está descargada. Cerrá SmartPost para instalarla.')
+                self._update_dialog.show()
+                self._update_dialog.raise_()
             return
         if self._update_running:
             if manual:
                 self._update_manual = True
-                self.statusBar().showMessage('Buscando actualizaciones…')
             return
         version = installed_version()
         if not version:
@@ -103,45 +113,93 @@ class MainWindow(QMainWindow):
         if status == 'available':
             import json
             self._available_update = json.loads(path)
+            if not manual and self._update_prompted == self._available_update['version']:
+                return
+            self._update_prompted = self._available_update['version']
             self.statusBar().showMessage('Hay una actualización disponible.')
-            if manual:
-                prompt = QMessageBox(self)
-                prompt.setWindowTitle('Actualización disponible')
-                prompt.setText(f"Está disponible SmartPost {self._available_update['version']}.")
-                download = prompt.addButton('Descargar', QMessageBox.ButtonRole.AcceptRole)
-                prompt.addButton('Más tarde', QMessageBox.ButtonRole.RejectRole)
-                prompt.exec()
-                if prompt.clickedButton() == download:
-                    self._download_update()
+            prompt = QMessageBox(self)
+            prompt.setWindowTitle('Actualización disponible')
+            prompt.setText(f"SmartPost {self._available_update['version']} está disponible. "
+                           "¿Querés descargarla e instalarla mientras seguís trabajando?")
+            download = prompt.addButton('Descargar e instalar', QMessageBox.ButtonRole.AcceptRole)
+            prompt.addButton('Más tarde', QMessageBox.ButtonRole.RejectRole)
+            prompt.exec()
+            if prompt.clickedButton() == download:
+                self._download_update()
         elif status == 'ready':
-            self._pending_update = path
-            message = 'Actualización descargada. Cerrá SmartPost y esperá el aviso de instalación terminada. Después podés abrirlo nuevamente.'
-            self.statusBar().showMessage(message)
-            if manual:
-                QMessageBox.information(self, 'Actualizaciones', message)
+            self._pending_update = Path(path)
+            version = self._available_update['version']
+            self._update_progress(100, f'Versión {version} instalada')
+            self.update_btn.setText('Reiniciar SmartPost')
+            self._restart_btn.show()
+            self._later_btn.setText('Más tarde')
+            self._update_dialog.show()
+            self._update_dialog.raise_()
         elif manual and status == 'current':
             self.statusBar().showMessage('SmartPost está actualizado.')
             QMessageBox.information(self, 'Actualizaciones', 'Ya tenés la última versión de SmartPost.')
         elif manual:
-            self.statusBar().showMessage('No se pudieron buscar actualizaciones.')
-            QMessageBox.warning(self, 'Actualizaciones', 'No pude buscar o descargar la actualización. Revisá tu conexión y volvé a intentar.')
+            if self._update_dialog:
+                self._update_dialog.close()
+                self._update_dialog.deleteLater()
+                self._update_dialog = None
+            self.update_btn.setText('Buscar actualizaciones')
+            self.statusBar().showMessage('No se pudo completar la actualización.')
+            QMessageBox.warning(self, 'Actualizaciones', path or 'No pude buscar actualizaciones. Revisá tu conexión y volvé a intentar.')
+
+    def _update_progress(self, percent, stage):
+        self._update_bar.setValue(percent)
+        self._update_label.setText(stage)
+        self.statusBar().showMessage(f'{stage} · {percent} %')
+        self.update_btn.setText(f'Actualizando · {percent} %')
+
+    def _restart_now(self):
+        if not self._pending_update or self._update_running:
+            return
+        self.restart_target = self._pending_update
+        if not self.close():
+            self.restart_target = None
 
     def _download_update(self):
-        from app.core.desktop_update import download_update, installed_version
+        from app.core.desktop_update import install_update, installed_version
         if self._update_running or not self._available_update:
             return
         self._update_running = True
         self._update_manual = True
-        self.statusBar().showMessage('Descargando actualización. Podés seguir usando SmartPost…')
+        dialog = self._update_dialog = QDialog(self)
+        dialog.setWindowTitle('Actualizar SmartPost')
+        dialog.setMinimumWidth(395)
+        layout = QVBoxLayout(dialog)
+        self._update_label = QLabel()
+        layout.addWidget(self._update_label)
+        self._update_bar = QProgressBar()
+        self._update_bar.setRange(0, 100)
+        layout.addWidget(self._update_bar)
+        actions = QHBoxLayout()
+        self._later_btn = QPushButton('Seguir trabajando')
+        self._later_btn.clicked.connect(dialog.hide)
+        actions.addWidget(self._later_btn)
+        self._restart_btn = QPushButton('Reiniciar ahora')
+        self._restart_btn.setProperty('primary', True)
+        self._restart_btn.clicked.connect(self._restart_now)
+        self._restart_btn.hide()
+        actions.addWidget(self._restart_btn)
+        layout.addLayout(actions)
+        self._update_progress(0, 'Descargando')
+        dialog.show()
         signals = self._update_signals
         release = self._available_update
         version = installed_version()
+
         def download():
             try:
-                path = download_update(version, tempfile.gettempdir(), release)
-                signals.finished.emit('ready', str(path))
+                exe = install_update(version, release, signals.progress.emit)
+            except ValueError as exc:
+                signals.finished.emit('error', str(exc))
             except Exception:
-                signals.finished.emit('error', '')
+                signals.finished.emit('error', 'No pude instalar la actualización. Revisá la conexión y el espacio disponible. Tu versión actual sigue funcionando.')
+            else:
+                signals.finished.emit('ready', str(exe))
         threading.Thread(target=download, daemon=True, name='smartpost-download').start()
 
     def _build_ui(self):
@@ -518,16 +576,10 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Proceso en curso", "Esperá a que termine el proceso antes de cerrar SmartPost.")
             event.ignore()
             return
-        if self._update_running:
-            QMessageBox.information(self, 'Actualización', 'Esperá a que termine la descarga antes de cerrar SmartPost.')
+        if self._update_running and self._update_dialog:
+            QMessageBox.information(self, 'Actualización', 'Esperá a que termine la actualización antes de cerrar SmartPost.')
             event.ignore()
             return
-        if self._pending_update:
-            from app.core.desktop_update import install_after_exit
-            try:
-                install_after_exit(self._pending_update)
-            except (OSError, ValueError):
-                QMessageBox.warning(self, 'Actualización', 'No pude iniciar la actualización. Revisá los permisos y volvé a intentar.')
-                event.ignore()
-                return
+        if self._update_dialog:
+            self._update_dialog.hide()
         super().closeEvent(event)

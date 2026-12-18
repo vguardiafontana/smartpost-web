@@ -62,7 +62,7 @@ Acceso adaptable a escritorio y celular, protegido por autenticación. Las opera
 2. En **Assets**, descargá `SmartPost_Instalador.exe` y ejecutalo en Windows 10/11 de 64 bits.
 3. Configurá el acceso autorizado a Epresis y verificá los grupos de destino. Si vas a enviar por WhatsApp, vinculá tu cuenta desde la aplicación.
 
-Para actualizar una instalación existente, usá **Buscar actualizaciones**. La aplicación verifica la descarga y aplica la actualización al cerrar, conservando su configuración y sesiones.
+Cuando SmartPost te avise que hay una versión nueva, elegí **Descargar e instalar**. También podés usar **Buscar actualizaciones**. Mientras la aplicación descarga, instala y comprueba la nueva versión, podés seguir trabajando. Al llegar al 100 %, elegí **Reiniciar ahora** o **Más tarde** para usarla en la próxima apertura. Se conservan la configuración y las sesiones.
 
 La conversión de planillas funciona localmente, sin conexión. Consultar Epresis, enviar mensajes y obtener actualizaciones requiere internet.
 

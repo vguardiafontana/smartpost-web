@@ -36,6 +36,9 @@ Name: "{autoprograms}\SmartPost"; Filename: "{app}\{#MyAppExeName}"; WorkingDir:
 Name: "{autodesktop}\SmartPost"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; IconFilename: "{app}\{#MyAppExeName}"; AppUserModelID: "SmartPost.Desktop"
 Name: "{autoprograms}\SmartPost - Guía rápida"; Filename: "{app}\docs\INSTRUCTIVO_USUARIO.pdf"
 
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\.smartpost-updates"
+
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Abrir SmartPost"; Flags: nowait postinstall skipifsilent
 

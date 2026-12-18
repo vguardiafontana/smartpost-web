@@ -8,7 +8,7 @@ Los cambios relevantes de SmartPost se documentan aquí. Desktop utiliza una ver
 
 - Generación de reportes y visitas sin Microsoft Excel ni conexión durante la conversión.
 - Exportaciones organizadas por fecha y tanda, con resultados de prueba conservados.
-- Reutilización de actualizaciones descargadas y verificadas.
+- Actualizaciones en segundo plano con aviso, barra de progreso y opción de reiniciar ahora o más tarde.
 
 ### Mejoras
 

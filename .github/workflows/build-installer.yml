@@ -90,12 +90,19 @@ jobs:
           $result | ConvertTo-Json -Depth 10 | Set-Content dist-installer/installed-self-test.json -Encoding utf8
           $hash = (Get-FileHash dist-installer/SmartPost_Instalador.exe -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  SmartPost_Instalador.exe" | Set-Content dist-installer/SHA256SUMS.txt
+      - name: Build and validate in-app update
+        shell: pwsh
+        env:
+          DESKTOP_VERSION: ${{ steps.version.outputs.version }}
+        run: ./.build-venv/Scripts/python.exe packaging/build_update.py
       - uses: actions/upload-artifact@v7
         with:
           name: SmartPost-verified-installer
           path: |
             dist-installer/SmartPost_Instalador.exe
             dist-installer/SHA256SUMS.txt
+            dist-installer/SmartPost_Update.zip
+            dist-installer/SmartPost_Update.sha256.txt
             dist-installer/installed-self-test.json
           if-no-files-found: error
           retention-days: 7
@@ -122,7 +129,7 @@ jobs:
           DESKTOP_VERSION: ${{ needs.build.outputs.version }}
         run: |
           set -euo pipefail
-          (cd release-assets && sha256sum --check SHA256SUMS.txt)
+          (cd release-assets && sha256sum --check SHA256SUMS.txt SmartPost_Update.sha256.txt)
           python -c "import json; assert json.load(open('release-assets/installed-self-test.json'))['ok']"
           python - <<'PY'
           import os, re
@@ -142,7 +149,7 @@ jobs:
           else
             gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --title "SmartPost Desktop $DESKTOP_VERSION" --notes-file release-notes.md --draft
           fi
-          gh release upload "$RELEASE_TAG" release-assets/SmartPost_Instalador.exe release-assets/SHA256SUMS.txt release-assets/installed-self-test.json --clobber
+          gh release upload "$RELEASE_TAG" release-assets/SmartPost_Instalador.exe release-assets/SHA256SUMS.txt release-assets/installed-self-test.json release-assets/SmartPost_Update.zip release-assets/SmartPost_Update.sha256.txt --clobber
           latest_tag=$(gh release view --json tagName --jq '.tagName' 2>/dev/null || true)
           make_latest=$(LATEST_TAG="$latest_tag" python -c "import os; parse=lambda s:tuple(map(int,s.removeprefix('desktop-v').split('.'))) if s.startswith('desktop-v') else (); print(str(parse(os.environ['RELEASE_TAG']) >= parse(os.environ.get('LATEST_TAG',''))).lower())")
           gh release edit "$RELEASE_TAG" --draft=false --latest="$make_latest"

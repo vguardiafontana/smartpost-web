@@ -13,8 +13,8 @@ def test_downloads_verified_new_release(tmp_path, monkeypatch):
     base = f'https://github.com/vguardiafontana/smartpost-web/releases/download/{tag}/'
     release = {'tag_name': tag, 'assets': [
         {'name': name, 'browser_download_url': base + name}
-        for name in ('SHA256SUMS.txt', 'SmartPost_Instalador.exe')]}
-    checksum = hashlib.sha256(data).hexdigest() + '  SmartPost_Instalador.exe'
+        for name in ('SmartPost_Update.sha256.txt', 'SmartPost_Update.zip')]}
+    checksum = hashlib.sha256(data).hexdigest() + '  SmartPost_Update.zip'
     downloads = []
     def fake_open(url):
         if url == updater.RELEASE_API:
@@ -39,29 +39,12 @@ def test_rejects_malformed_version():
         updater.version_tuple('3.0.1.1; ejecutar')
 
 
-def test_installer_runs_after_exit_and_announces_verified_success(monkeypatch):
-    import base64
-    from unittest.mock import Mock
-    launch = Mock()
-    monkeypatch.setattr(updater.subprocess, 'Popen', launch)
-    monkeypatch.setattr(updater.sys, 'executable', r'C:\SmartPost\SmartPost.exe')
-    updater.install_after_exit('SmartPost-actualizacion-3.0.1.99-0123456789abcdef.exe')
-    args = launch.call_args.args[0]
-    script = base64.b64decode(args[-1]).decode('utf-16le')
-    assert script.index('Wait-Process') < script.index('Start-Process')
-    assert "'/SILENT'" in script and "'/VERYSILENT'" not in script
-    assert script.index('if ($p.ExitCode -ne 0)') < script.index('Actualización instalada correctamente')
-    assert '3.0.1.99' in script
-    assert script.count('Start-Process -FilePath') == 1
-    assert 'catch' in script and 'MessageBox' in script
-
-
 def test_check_update_does_not_download_installer(monkeypatch):
     tag = 'desktop-v3.1.0.99'
     base = f'https://github.com/vguardiafontana/smartpost-web/releases/download/{tag}/'
     release = {'tag_name': tag, 'assets': [
         {'name': name, 'browser_download_url': base + name}
-        for name in ('SHA256SUMS.txt', 'SmartPost_Instalador.exe')]}
+        for name in ('SmartPost_Update.sha256.txt', 'SmartPost_Update.zip')]}
     calls = []
     def fake_open(url):
         calls.append(url)
@@ -72,10 +55,36 @@ def test_check_update_does_not_download_installer(monkeypatch):
     assert updater.check_update('3.1.0.99') is None
 
 
-def test_invalid_installer_name_cannot_be_started(monkeypatch):
-    from unittest.mock import Mock
-    launch = Mock()
-    monkeypatch.setattr(updater.subprocess, 'Popen', launch)
-    with pytest.raises(ValueError):
-        updater.install_after_exit('archivo-desconocido.exe')
-    launch.assert_not_called()
+def test_install_activates_only_after_successful_startup(tmp_path, monkeypatch):
+    import zipfile
+    package = tmp_path / 'update.zip'
+    release = {'version': '3.1.0.50'}
+    with zipfile.ZipFile(package, 'w') as z:
+        z.writestr('SmartPost.exe', b'test')
+        z.writestr('_internal/desktop-version.txt', release['version'])
+    monkeypatch.setattr(updater, 'download_update', lambda *_: package)
+    old = '3.1.0.45'
+    def check(directory):
+        assert updater.active_executable(tmp_path, old) is None
+        assert (directory / 'SmartPost.exe').read_bytes() == b'test'
+        raise ValueError('arranque fallido')
+    monkeypatch.setattr(updater, '_test_version', check)
+    with pytest.raises(ValueError, match='arranque fallido'):
+        updater.install_update(old, release, lambda *_: None, tmp_path)
+    assert updater.active_executable(tmp_path, old) is None
+    progress = []
+    monkeypatch.setattr(updater, '_test_version', lambda *_: None)
+    exe = updater.install_update(old, release, lambda n, _: progress.append(n), tmp_path)
+    assert progress == sorted(progress) and max(progress) < 100
+    assert updater.active_executable(tmp_path, old) == exe
+    assert updater.active_executable(tmp_path, release['version']) is None
+    assert updater.active_executable(tmp_path, '3.1.0.51') is None
+
+
+def test_rejects_escape_from_update_directory(tmp_path):
+    import zipfile
+    package = tmp_path / 'bad.zip'
+    with zipfile.ZipFile(package, 'w') as z:
+        z.writestr('../SmartPost.exe', b'bad')
+    with pytest.raises(ValueError, match='ruta inválida'):
+        updater._unpack(package, tmp_path, lambda *_: None)
