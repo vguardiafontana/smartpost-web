@@ -141,15 +141,32 @@ def prepare(rows, template):
         if row['guia'] in seen:
             continue
         seen.add(row['guia'])
-        if not row.get('distribuidor_nombre') or not row.get('distribuidor_id') or not row.get('chofer_verificado'):
-            problems.append((row.get('entrada', ''), 'No se verificó la identidad del chofer.'))
+        name = str(row.get('distribuidor_nombre') or '').strip()
+        identity = str(row.get('distribuidor_id') or '').strip()
+        if not name:
+            problems.append((row.get('entrada', ''), 'La guía no tiene chofer asignado.'))
             continue
+        if not row.get('distribuidor_telefono'):
+            reason = ('Elegí el número del chofer.' if row.get('distribuidor_telefonos')
+                      else 'Completá el teléfono del chofer.')
+            problems.append((row.get('entrada', ''), reason))
+            continue
+        if not row.get('chofer_verificado'):
+            problems.append((row.get('entrada', ''), 'Revisá el número y el chofer antes de enviar.'))
+            continue
+        if not identity:
+            from app.busqueda_guias.distributor_profiles import _tokens
+            words = sorted(_tokens(name))
+            if len(set(words)) < 2:
+                problems.append((row.get('entrada', ''), 'Falta el nombre completo del chofer.'))
+                continue
+            identity = 'nombre:' + ' '.join(words)
         try:
             phone = normalize_phone(row.get('distribuidor_telefono', ''))
         except ValueError as exc:
             problems.append((row.get('entrada', ''), str(exc)))
             continue
-        groups[(str(row['distribuidor_id']), phone)].append(row)
+        groups[(identity, phone)].append(row)
     by_id, by_phone = defaultdict(set), defaultdict(set)
     for identity, phone in groups:
         by_id[identity].add(phone)

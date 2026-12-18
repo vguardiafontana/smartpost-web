@@ -213,7 +213,7 @@ class DriverMessagesPage(QWidget):
         if not identity and guide_dni:
             identity = 'dni:' + guide_dni
             row['distribuidor_id'] = identity
-        if identity:
+        if identity or row.get('guia_distribuidor_nombre'):
             row['chofer_verificado'] = True
             if row.get('guia_distribuidor_nombre'):
                 row['distribuidor_nombre'] = row['guia_distribuidor_nombre']
@@ -259,10 +259,6 @@ class DriverMessagesPage(QWidget):
         self.list.setVisible(len(self.drafts) > 1)
         if self.drafts:
             self.list.setCurrentRow(0)
-            first = self.drafts[0]
-            missing_dni = any(not str(row.get('distribuidor_dni') or '').strip() for row in self.rows if not row.get('error'))
-            note = ' · No se encontró el DNI de algún chofer' if missing_dni else ''
-            self.status.setText(f"Chofer: {first['chofer']} · WhatsApp: {first['telefono']}{note}")
         if problems:
             extra = '\n'.join(f'{entry}: {message}' for entry, message in problems)
             self.status.setText((self.status.text() + '\n' if self.drafts else '') + extra)
@@ -272,9 +268,7 @@ class DriverMessagesPage(QWidget):
         self.current = index
         if 0 <= index < len(self.drafts):
             item = self.drafts[index]
-            missing_dni = any(not str(row.get('distribuidor_dni') or '').strip() for row in item['filas'])
-            note = ' · DNI del chofer no encontrado' if missing_dni else ''
-            self.status.setText(f"Chofer: {item['chofer']} · WhatsApp: {item['telefono']}{note}")
+            self.status.setText(f"Chofer: {item['chofer']} · WhatsApp: {item['telefono']}")
         self.preview.blockSignals(True)
         self.preview.setPlainText(self.drafts[index]['texto'] if 0 <= index < len(self.drafts) else '')
         self.preview.blockSignals(False)

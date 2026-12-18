@@ -93,6 +93,44 @@ def test_guide_search_uses_related_profile_without_changing_assigned_driver(tmp_
     assert rows[0]['chofer_verificado'] is True
     assert 'PRAM' in rows[0]['telefono_fuente']
 
+    # Cada fuente tiene un teléfono distinto para comprobar el orden de búsqueda.
+    original_details = service._details_from_row
+    monkeypatch.setattr(service, '_details_from_row', lambda *_args, **_kw: {
+        'guia': '12345', 'foto': 'Sí', 'distribuidor_raw': '12345678P - Rosa, Paulina',
+        'distribuidor_telefono': '1145678901', 'telefono': '1156789012'})
+    profile = service._scrape_distributor_show.return_value
+    profile.update(celular='1134567890', telefono='1122223333')
+    async def lookup():
+        return (await service.search_shipments({}, ['12345'], logger))[0]
+    assert asyncio.run(lookup())['distribuidor_telefono'] == '1134567890'
+    profile['celular'] = '-'
+    assert asyncio.run(lookup())['distribuidor_telefono'] == '1122223333'
+    profile['telefono'] = ''
+    assert asyncio.run(lookup())['distribuidor_telefono'] == '1123456789'
+    monkeypatch.setattr(service, '_download_distributor_excel_index', AsyncMock(return_value={}))
+    monkeypatch.setattr(service, '_search_distributor', AsyncMock(return_value={}))
+    fallback = asyncio.run(lookup())
+    assert fallback['distribuidor_telefono'] == '1145678901'
+    assert fallback['telefono_fuente'] == 'Datos del pedido'
+    monkeypatch.setattr(service, '_download_distributor_excel_index', AsyncMock(return_value=index))
+
+
+    # Sin enlace ni DNI, la tabla y el borrador deben usar el mismo contacto.
+    from app.mensajes_choferes.service import prepare, DEFAULT_TEMPLATES
+    monkeypatch.setattr(service, '_extract_distributor_reference', AsyncMock(return_value={}))
+    monkeypatch.setattr(service, '_details_from_row', lambda *_args, **_kw: {
+        'guia': '12345', 'foto': 'Sí', 'distribuidor_raw': 'Rosa, Paulina'})
+    rows = asyncio.run(service.search_shipments({}, ['12345'], logger))
+    assert not rows[0].get('distribuidor_id')
+    assert rows[0]['distribuidor_telefono'] == '1123456789'
+    drafts, problems = prepare(rows, DEFAULT_TEMPLATES[0])
+    assert not problems and drafts[0]['telefono'] == '+5491123456789'
+    index.add({'name': 'Rosa Paulina', 'dni': '', 'phone': '1134567890'})
+    rows = asyncio.run(service.search_shipments({}, ['12345'], logger))
+    drafts, problems = prepare(rows, DEFAULT_TEMPLATES[0])
+    assert not drafts and 'Elegí' in problems[0][1]
+
+
 
 def test_prefer_mobile_and_fallback_to_valid_landline_field():
     from app.busqueda_guias.service import _distributor_from_excel_values, _extract_distributor_phone
@@ -112,3 +150,13 @@ def test_suffix_without_dash_and_name_only_fallback():
             {'nombre': 'Paula', 'apellido': 'Rosa', 'telefono': '1134567890'}]
     assert [m['numero'] for m in related_phones('12345678A', 'Rosa, Paulina', rows)] == ['1123456789']
     assert not related_phones('', 'Rosa, Paulina Maria', rows)
+
+
+def test_guide_contact_never_uses_buyer_phone():
+    from app.busqueda_guias.service import _details_from_row, _merge_show
+    details = _details_from_row({'comprador': {'celular': '1156789012'}}, '12345')
+    assert not _merge_show(details, {'Teléfono': '1156789012'})['distribuidor_telefono']
+    assert _merge_show(details, {'Tel. distribuidor': '1145678901'})['distribuidor_telefono'] == '1145678901'
+    data = _details_from_row({'distribuidor': {'nombre': 'Rosa', 'apellido': 'Paulina',
+                                               'celular': '1134567890'}}, '12345')
+    assert data['distribuidor_celular'] == '1134567890'

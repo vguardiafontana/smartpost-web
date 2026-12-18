@@ -887,6 +887,8 @@ async def _photo_from_show(page, labeled: dict[str, str]) -> bool:
 
 def _details_from_row(row: dict, guide: str, *, for_labels: bool = False) -> dict[str, str]:
     cliente = row.get("cliente") if isinstance(row.get("cliente"), dict) else {}
+    driver = row.get("distribuidor") if isinstance(row.get("distribuidor"), dict) else {}
+    driver_name = " ".join(_s(driver.get(k)) for k in ("nombre", "apellido")).strip()
     comprador = row.get("comprador") if isinstance(row.get("comprador"), dict) else {}
     datos = row.get("datos_envios") if isinstance(row.get("datos_envios"), dict) else {}
     estado = row.get("estado") if isinstance(row.get("estado"), dict) else {}
@@ -968,7 +970,11 @@ def _details_from_row(row: dict, guide: str, *, for_labels: bool = False) -> dic
         "telefono": _first(comprador.get("celular"), row.get("celular"), row.get("telefono"), _get_nested(row, ("dato_flex", "tel")), _deep_first(row, "telefonoDestinatario", "telefono_comprador")),
         "estado": state_text,
         "foto": "Sí" if not for_labels and _photo_from_payload(row) else "No",
-        "distribuidor_raw": _first(row.get("distribuidor"), row.get("distribuidor_nombre"), _deep_first(row, "nombreDistribuidor")),
+        "distribuidor_raw": _first(row.get("distribuidor"), row.get("distribuidor_nombre"),
+                                   _deep_first(row, "nombreDistribuidor"), driver_name),
+        "distribuidor_celular": primer_valido(driver.get("celular"), row.get("distribuidor_celular"), row.get("celular_distribuidor")),
+        "distribuidor_telefono": primer_valido(driver.get("telefono"), row.get("distribuidor_telefono"), row.get("telefono_distribuidor")),
+        "guia_distribuidor_dni": documento(driver),
     }
 
 
@@ -987,6 +993,13 @@ def _merge_show(details: dict[str, str], labeled: dict[str, str]) -> dict[str, s
         "estado": ("Estado",),
         "distribuidor_raw": ("Distribuidor", "Distribuidor Recorrido"),
     }
+    # Sólo campos explícitos del distribuidor. Teléfono y Celular solos son del comprador.
+    fields = {_norm(k): _s(v) for k, v in labeled.items()}
+    for key, aliases in (
+        ("distribuidor_celular", ("CELULAR DISTRIBUIDOR", "CELULAR DEL DISTRIBUIDOR", "DISTRIBUIDOR CELULAR")),
+        ("distribuidor_telefono", ("TEL DISTRIBUIDOR", "TELEFONO DISTRIBUIDOR", "TELEFONO DEL DISTRIBUIDOR", "DISTRIBUIDOR TELEFONO")),
+    ):
+        details[key] = primer_valido(details.get(key), *(fields.get(alias) for alias in aliases))
     for key, names in mapping.items():
         if not details.get(key):
             details[key] = _pick_labeled(labeled, *names)
@@ -1190,7 +1203,7 @@ async def search_shipments(cfg: dict, identifiers: list[str], logger, *, for_lab
                     dist_raw = details.get("distribuidor_raw", "")
                     parsed_dni, parsed_name = _parse_distributor_text(dist_raw)
                     ref_dni, ref_name = _parse_distributor_text(distributor_ref.get("name", ""))
-                    dni_key = parsed_dni or ref_dni
+                    dni_key = parsed_dni or ref_dni or details.get("guia_distribuidor_dni", "")
 
                     # Fuente principal: la ficha REAL enlazada desde el nombre del distribuidor
                     # dentro del show de la guía. Así usamos el ID exacto de Epresis.
@@ -1207,6 +1220,8 @@ async def search_shipments(cfg: dict, identifiers: list[str], logger, *, for_lab
                             logger.warning("[BUSQUEDA] No pude leer ficha distribuidor %s: %s", dist_url, exc)
 
                     dni_key = dni_key or documento(direct_dist)
+                    direct_dist = dict(direct_dist, phone=primer_valido(
+                        direct_dist.get("celular"), direct_dist.get("telefono"), direct_dist.get("phone")))
 
                     if not direct_dist.get("phone") and dni_key and distributor_excel_index is None:
                         distributor_excel_index = await _download_distributor_excel_index(page, context, settings, logger)
@@ -1236,7 +1251,6 @@ async def search_shipments(cfg: dict, identifiers: list[str], logger, *, for_lab
                     # demás perfiles por DNI o por nombre completo compatible.
                     usable_phone = bool(dist.get("phone"))
                     alternative_options = []
-                    alternative_exact_dni = False
                     if not usable_phone:
                         guide_name = ref_name or parsed_name or direct_dist.get('name', '')
                         cache_key = (dni_key, guide_name)
@@ -1257,10 +1271,20 @@ async def search_shipments(cfg: dict, identifiers: list[str], logger, *, for_lab
                         alternative_options = [{'numero': item['numero'], 'origen': item['origen']} for item in candidates]
                         if len(candidates) == 1:
                             item = candidates[0]
-                            alternative_exact_dni = bool(item['dni_exacto'])
                             dist = {'dni': dni_key, 'name': guide_name, 'phone': item['numero']}
                         else:
                             dist = {'dni': dni_key, 'name': guide_name, 'phone': ''}
+
+                    # Usar el contacto de la guía sólo tras agotar Distribuidores.
+                    # Nunca desempatar perfiles distintos con un número de la guía.
+                    from_order = False
+                    if not dist.get("phone") and not alternative_options and dist.get("name"):
+                        mobile = details.get("distribuidor_celular")
+                        landline = details.get("distribuidor_telefono")
+                        number = primer_valido(mobile, landline)
+                        if number:
+                            dist.update(phone=number, celular=mobile, telefono=landline)
+                            from_order = True
 
                     # Identity as assigned to the guide, independent of the
                     # phone directory lookup, for manual phone corrections.
@@ -1269,7 +1293,8 @@ async def search_shipments(cfg: dict, identifiers: list[str], logger, *, for_lab
                     details["distribuidor_dni"] = dist.get("dni", "") or parsed_dni
                     details["distribuidor_nombre"] = dist.get("name", "") or distributor_ref.get("name", "") or parsed_name
                     details["distribuidor_telefono"] = dist.get("phone", "")
-                    details["telefono_fuente"] = (alternative_options[0]['origen'] if len(alternative_options) == 1 else
+                    details["telefono_fuente"] = ("Datos del pedido" if from_order else
+                                                     alternative_options[0]['origen'] if len(alternative_options) == 1 else
                                                      "varios perfiles: elegí un número" if len(alternative_options) > 1 else
                                                      "ficha del distribuidor" if direct_dist.get("phone") else
                                                      "padrón por DNI" if excel_dist else "búsqueda de distribuidores")
@@ -1277,11 +1302,14 @@ async def search_shipments(cfg: dict, identifiers: list[str], logger, *, for_lab
                     details["distribuidor_telefonos"] = alternative_options or opciones_telefono(
                         dist.get("telefono"), dist.get("celular"), details["telefono_fuente"], dist.get("phone"))
                     exact_excel_match = _exact_registry_identity(dni_key, excel_dist)
+                    # related_phones ya descartó documentos incompatibles y
+                    # exige el nombre completo si no puede cotejar ambos DNI.
+                    unique_profile = len(alternative_options) == 1
                     details["chofer_verificado"] = bool(
-                        (direct_dist.get("phone") and usable_phone and distributor_ref.get("id")) or exact_excel_match or
-                        (len(alternative_options) == 1 and bool(distributor_ref.get('id') or alternative_exact_dni))
+                        (direct_dist.get("phone") and usable_phone and distributor_ref.get("id"))
+                        or exact_excel_match or unique_profile or from_order
                     )
-                    if not details.get("distribuidor_id") and (exact_excel_match or alternative_exact_dni):
+                    if not details.get("distribuidor_id") and dni_key and (exact_excel_match or unique_profile or from_order):
                         details["distribuidor_id"] = "dni:" + dni_key
                     details["show_url"] = settings["base_url"].rstrip("/") + f"/guias/editar-guia-v2/show/{guide}"
                     out.append(details)
