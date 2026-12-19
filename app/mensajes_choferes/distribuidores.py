@@ -7,7 +7,7 @@ from playwright.async_api import async_playwright
 from app.core.runtime_paths import chromium_options
 from app.core.config import epresis_settings, resolve_path
 from app.descarga.auth import ensure_authenticated, extract_csrf_token
-from app.busqueda_guias.service import (_extract_distributor_rows, _extract_distributor_phone, _first,
+from app.busqueda_guias.service import (distributor_data_url, _extract_distributor_rows, _extract_distributor_phone, _first,
                                          _download_distributor_excel_index, _related_distributor_rows)
 from app.busqueda_guias.distributor_profiles import related_phones
 from app.mensajes_choferes.telefonos import opciones_telefono, primer_valido
@@ -41,7 +41,7 @@ async def buscar_distribuidores(cfg, consulta):
             seen = set()
             api_error = None
             for term in terms:
-                response = await context.request.post(url, form={'limit': '50', 'offset': '0', '_token': csrf,
+                response = await context.request.post(distributor_data_url(settings['base_url']), form={'order': 'asc', 'limit': '50', 'offset': '0', '_token': csrf,
                     'estado': '1', 'filter': json.dumps({field: term}, ensure_ascii=False)},
                     headers={'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Referer': url},
                     timeout=int(settings.get('request_timeout_ms', 30000)))

@@ -129,7 +129,20 @@ def _read_distributor_excel_index(path: Path, logger) -> dict[str, dict[str, str
 def _read_distributor_xls_bytes(body: bytes, logger) -> dict[str, dict[str, str]]:
     """Lee el mismo padrón de escritorio en Render, sin depender de Excel."""
     import xlrd
-    workbook = xlrd.open_workbook(file_contents=body)
+    import io
+    from xlrd.compdoc import CompDocError
+
+    try:
+        workbook = xlrd.open_workbook(file_contents=body, logfile=io.StringIO())
+    except CompDocError as exc:
+        # Algunos XLS de Epresis repiten sectores del flujo Workbook.
+        # La lectura tolerante sólo se usa para este error de la estructura OLE.
+        if not str(exc).startswith("Workbook corruption: seen["):
+            raise
+        workbook = xlrd.open_workbook(file_contents=body, logfile=io.StringIO(),
+                                      ignore_workbook_corruption=True)
+        logger.info('[BUSQUEDA] Padrón recuperado con lectura compatible de XLS.')
+
     try:
         sheet = workbook.sheet_by_index(0)
         if not sheet.nrows:
@@ -645,6 +658,10 @@ def _parse_distributor_text(value: str) -> tuple[str, str]:
     return dni, text
 
 
+def distributor_data_url(base):
+    return base.rstrip('/') + '/distribuidores/distribuidoresListJSON'
+
+
 async def _related_distributor_rows(context, settings, csrf, dni, name, logger):
     """Consulta perfiles por DNI y por cada parte del nombre, sin asumir su orden."""
     from app.busqueda_guias.distributor_profiles import _tokens
@@ -654,8 +671,8 @@ async def _related_distributor_rows(context, settings, csrf, dni, name, logger):
     rows = []
     for query in queries:
         try:
-            response = await context.request.post(url, form={
-                'limit': '100', 'offset': '0', '_token': csrf, 'estado': '1',
+            response = await context.request.post(distributor_data_url(base), form={
+                'order': 'asc', 'limit': '100', 'offset': '0', '_token': csrf, 'estado': '1',
                 'filter': json.dumps(query, ensure_ascii=False),
             }, headers={'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Referer': url},
                 timeout=int(settings.get('request_timeout_ms', 30000)))
@@ -670,6 +687,9 @@ async def _related_distributor_rows(context, settings, csrf, dni, name, logger):
             if len(candidates) >= 100 or (str(total).isdigit() and int(total) > len(candidates)):
                 continue
             rows.extend(candidates)
+            if 'dni' in query and any(documento(r) == dni and primer_valido(
+                    r.get('celular'), r.get('telefono')) for r in candidates):
+                break
         except Exception:
             logger.warning('[BUSQUEDA] No pude consultar un perfil alternativo de distribuidor.')
     return rows
@@ -705,7 +725,7 @@ async def _search_distributor(context, page, settings: dict, csrf: str, distribu
             "filter": json.dumps(filter_obj, ensure_ascii=False),
         }
         response = await context.request.post(
-            base + path,
+            distributor_data_url(base),
             form=payload,
             headers={
                 "Accept": "application/json",
@@ -1223,57 +1243,44 @@ async def search_shipments(cfg: dict, identifiers: list[str], logger, *, for_lab
                     direct_dist = dict(direct_dist, phone=primer_valido(
                         direct_dist.get("celular"), direct_dist.get("telefono"), direct_dist.get("phone")))
 
-                    if not direct_dist.get("phone") and dni_key and distributor_excel_index is None:
-                        distributor_excel_index = await _download_distributor_excel_index(page, context, settings, logger)
-                    excel_dist = (distributor_excel_index or {}).get(dni_key, {}) if dni_key else {}
-                    if direct_dist.get("phone"):
-                        dist = {
-                            "dni": direct_dist.get("dni") or parsed_dni,
-                            "name": direct_dist.get("name") or distributor_ref.get("name") or parsed_name,
-                            "phone": direct_dist.get("phone", ""),
-                            "telefono": direct_dist.get("telefono", ""),
-                            "celular": direct_dist.get("celular", ""),
-                        }
-                    elif excel_dist and not excel_dist.get('ambiguous'):
-                        dist = {
-                            "dni": excel_dist.get("dni", parsed_dni),
-                            "name": excel_dist.get("name", parsed_name),
-                            "phone": excel_dist.get("phone", ""),
-                            "telefono": excel_dist.get("telefono", ""),
-                            "celular": excel_dist.get("celular", ""),
-                        }
-                    elif excel_dist.get('ambiguous'):
-                        dist = {'dni': parsed_dni, 'name': parsed_name, 'phone': ''}
-                    else:
-                        dist = {'dni': dni_key, 'name': parsed_name, 'phone': ''}
-
-                    # Si la ficha asignada no tiene teléfono, contrastar los
-                    # demás perfiles por DNI o por nombre completo compatible.
-                    usable_phone = bool(dist.get("phone"))
+                    from app.mensajes_choferes.telefonos import opciones_telefono
+                    guide_name = ref_name or parsed_name or direct_dist.get('name', '')
+                    dist = {'dni': dni_key, 'name': guide_name, 'phone': ''}
                     alternative_options = []
-                    if not usable_phone:
-                        guide_name = ref_name or parsed_name or direct_dist.get('name', '')
+                    if direct_dist.get("phone"):
+                        dist.update(direct_dist)
+                        dist['name'] = direct_dist.get('name') or guide_name
+                        source = 'ficha del distribuidor'
+                    else:
                         cache_key = (dni_key, guide_name)
                         if cache_key not in distributor_cache:
-                            records = getattr(distributor_excel_index, 'records', [])
-                            candidates = related_phones(dni_key, guide_name, records)
+                            matches = await _related_distributor_rows(context, settings, csrf, dni_key, guide_name, logger)
+                            candidates = related_phones(dni_key, guide_name, matches)
                             if not candidates or not candidates[0]['dni_exacto']:
-                                rows = await _related_distributor_rows(context, settings, csrf, dni_key, guide_name, logger)
-                                candidates = related_phones(dni_key, guide_name, [*rows, *records])
-                            if not candidates and distributor_excel_index is None:
-                                distributor_excel_index = await _download_distributor_excel_index(page, context, settings, logger)
-                                candidates = related_phones(dni_key, guide_name, getattr(distributor_excel_index, 'records', []))
-                            if not candidates:
+                                if distributor_excel_index is None:
+                                    distributor_excel_index = await _download_distributor_excel_index(page, context, settings, logger)
+                                records = getattr(distributor_excel_index, 'records', distributor_excel_index.values())
+                                matches = [*matches, *records]
+                                candidates = related_phones(dni_key, guide_name, matches)
+                            if len(candidates) == 1 and candidates[0]['dni_exacto']:
+                                exact = [r for r in matches if documento(r) == dni_key and
+                                         primer_valido(r.get('celular'), r.get('telefono'))]
+                                if len(exact) == 1:
+                                    candidates[0]['options'] = opciones_telefono(
+                                        exact[0].get('telefono'), exact[0].get('celular'), 'Distribuidores')
+                            if not candidates and dni_key:
                                 legacy = await _search_distributor(context, page, settings, csrf, dist_raw, logger)
                                 candidates = related_phones(dni_key, guide_name, [legacy])
                             distributor_cache[cache_key] = candidates
                         candidates = distributor_cache[cache_key]
                         alternative_options = [{'numero': item['numero'], 'origen': item['origen']} for item in candidates]
+                        source = 'búsqueda de distribuidores'
                         if len(candidates) == 1:
-                            item = candidates[0]
-                            dist = {'dni': dni_key, 'name': guide_name, 'phone': item['numero']}
-                        else:
-                            dist = {'dni': dni_key, 'name': guide_name, 'phone': ''}
+                            dist['phone'] = candidates[0]['numero']
+                            source = candidates[0]['origen']
+                            dist['options'] = candidates[0].get('options')
+                        elif candidates:
+                            source = 'varios perfiles: elegí un número'
 
                     # Usar el contacto de la guía sólo tras agotar Distribuidores.
                     # Nunca desempatar perfiles distintos con un número de la guía.
@@ -1293,23 +1300,17 @@ async def search_shipments(cfg: dict, identifiers: list[str], logger, *, for_lab
                     details["distribuidor_dni"] = dist.get("dni", "") or parsed_dni
                     details["distribuidor_nombre"] = dist.get("name", "") or distributor_ref.get("name", "") or parsed_name
                     details["distribuidor_telefono"] = dist.get("phone", "")
-                    details["telefono_fuente"] = ("Datos del pedido" if from_order else
-                                                     alternative_options[0]['origen'] if len(alternative_options) == 1 else
-                                                     "varios perfiles: elegí un número" if len(alternative_options) > 1 else
-                                                     "ficha del distribuidor" if direct_dist.get("phone") else
-                                                     "padrón por DNI" if excel_dist else "búsqueda de distribuidores")
-                    from app.mensajes_choferes.telefonos import opciones_telefono
-                    details["distribuidor_telefonos"] = alternative_options or opciones_telefono(
+                    details["telefono_fuente"] = "Datos del pedido" if from_order else source
+                    details["distribuidor_telefonos"] = dist.get('options') or alternative_options or opciones_telefono(
                         dist.get("telefono"), dist.get("celular"), details["telefono_fuente"], dist.get("phone"))
-                    exact_excel_match = _exact_registry_identity(dni_key, excel_dist)
                     # related_phones ya descartó documentos incompatibles y
                     # exige el nombre completo si no puede cotejar ambos DNI.
                     unique_profile = len(alternative_options) == 1
                     details["chofer_verificado"] = bool(
-                        (direct_dist.get("phone") and usable_phone and distributor_ref.get("id"))
-                        or exact_excel_match or unique_profile or from_order
+                        (direct_dist.get("phone") and distributor_ref.get("id"))
+                        or unique_profile or from_order
                     )
-                    if not details.get("distribuidor_id") and dni_key and (exact_excel_match or unique_profile or from_order):
+                    if not details.get("distribuidor_id") and dni_key and (unique_profile or from_order):
                         details["distribuidor_id"] = "dni:" + dni_key
                     details["show_url"] = settings["base_url"].rstrip("/") + f"/guias/editar-guia-v2/show/{guide}"
                     out.append(details)
