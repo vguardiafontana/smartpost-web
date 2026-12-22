@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 import html
 import re
 from pathlib import Path
@@ -905,6 +906,25 @@ async def _photo_from_show(page, labeled: dict[str, str]) -> bool:
     except Exception:
         return False
 
+def _guide_date(*values) -> str:
+    for value in values:
+        text = _s(value)
+        if not text or text == '-':
+            continue
+        try:
+            if '/' in text:
+                fmt = {10: '%d/%m/%Y', 16: '%d/%m/%Y %H:%M'}.get(len(text), '%d/%m/%Y %H:%M:%S')
+                date = datetime.strptime(text, fmt)
+            else:
+                date = datetime.fromisoformat(text)
+            if date.tzinfo:
+                date = date.astimezone(timezone(timedelta(hours=-3)))
+            return date.strftime('%d/%m/%Y' if len(text) == 10 else '%d/%m/%Y %H:%M')
+        except ValueError:
+            continue
+    return ''
+
+
 def _details_from_row(row: dict, guide: str, *, for_labels: bool = False) -> dict[str, str]:
     cliente = row.get("cliente") if isinstance(row.get("cliente"), dict) else {}
     driver = row.get("distribuidor") if isinstance(row.get("distribuidor"), dict) else {}
@@ -988,6 +1008,8 @@ def _details_from_row(row: dict, guide: str, *, for_labels: bool = False) -> dic
         "provincia": _first(comprador.get("provincia"), row.get("provincia"), _get_nested(row, ("dato_flex", "provincia")), _deep_first(row, "provinciaComprador")),
         "codigo_postal": _first(comprador.get("cp"), row.get("cp_comprador"), row.get("cp"), _get_nested(row, ("dato_flex", "cp")), _deep_first(row, "codigoPostal", "codigo_postal")),
         "telefono": _first(comprador.get("celular"), row.get("celular"), row.get("telefono"), _get_nested(row, ("dato_flex", "tel")), _deep_first(row, "telefonoDestinatario", "telefono_comprador")),
+        "fecha_ingreso": _guide_date(row.get("fecha_hora"), row.get("fecha_ingreso")),
+        "fecha_ultimo_estado": _guide_date(row.get("fecha_ultimo_estado"), row.get("fechaUltimoEstado")),
         "estado": state_text,
         "foto": "Sí" if not for_labels and _photo_from_payload(row) else "No",
         "distribuidor_raw": _first(row.get("distribuidor"), row.get("distribuidor_nombre"),
@@ -1015,6 +1037,11 @@ def _merge_show(details: dict[str, str], labeled: dict[str, str]) -> dict[str, s
     }
     # Sólo campos explícitos del distribuidor. Teléfono y Celular solos son del comprador.
     fields = {_norm(k): _s(v) for k, v in labeled.items()}
+    # Nombres exactos para no confundir el ingreso de la guía con el ingreso a planta.
+    if not details.get("fecha_ingreso"):
+        details["fecha_ingreso"] = _guide_date(fields.get("FECHA INGRESO"), fields.get("FECHA DE INGRESO"), fields.get("FECHA HORA"))
+    if not details.get("fecha_ultimo_estado"):
+        details["fecha_ultimo_estado"] = _guide_date(fields.get("FECHA ULTIMO ESTADO"), fields.get("FECHA DE ULTIMO ESTADO"))
     for key, aliases in (
         ("distribuidor_celular", ("CELULAR DISTRIBUIDOR", "CELULAR DEL DISTRIBUIDOR", "DISTRIBUIDOR CELULAR")),
         ("distribuidor_telefono", ("TEL DISTRIBUIDOR", "TELEFONO DISTRIBUIDOR", "TELEFONO DEL DISTRIBUIDOR", "DISTRIBUIDOR TELEFONO")),

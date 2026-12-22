@@ -210,7 +210,7 @@ function searchRow(r){
   const parts=[
     ['Guía',r.guia],['Guía agente',r.guia_agente],['Remito',r.remito],['Cliente',r.cliente],['Servicio',r.servicio],
     ['Destinatario',r.destinatario],['Domicilio',r.domicilio],['Localidad',r.localidad],['Provincia',r.provincia],['CP',r.codigo_postal],
-    ['Teléfono',r.telefono],['Foto',r.foto||'No'],['Estado',r.estado],['Distribuidor',r.distribuidor_nombre||r.distribuidor_raw],['DNI distribuidor',r.distribuidor_dni],['Tel. distribuidor',r.distribuidor_telefono]
+    ['Teléfono',r.telefono],['Foto',r.foto||'No'],['Fecha de ingreso',r.fecha_ingreso],['Estado',r.estado],['Fecha de último estado',r.fecha_ultimo_estado],['Distribuidor',r.distribuidor_nombre||r.distribuidor_raw],['DNI distribuidor',r.distribuidor_dni],['Tel. distribuidor',r.distribuidor_telefono]
   ].filter(([,v])=>String(v||'').trim());
   return `<div class="row"><div class="row-top"><strong>${esc(r.guia||r.entrada||'Envío')}</strong><span class="badge ok">Encontrado</span></div><div class="detail-grid">${parts.map(([k,v])=>`<div><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join('')}</div><div class="row-actions">${guide?`<a class="link-btn" target="_blank" rel="noopener" href="${esc(guide)}">Abrir guía</a>`:''}${dist?`<a class="link-btn secondary-link" target="_blank" rel="noopener" href="${esc(dist)}">Distribuidor</a>`:''}</div></div>`
 }
@@ -348,7 +348,7 @@ const guideColumns=[
   ['guia','Nro Guía'],['guia_agente','Guía Agente'],['remito','Remito'],['cliente','Cliente'],
   ['servicio','Servicio'],['destinatario','Destinatario'],['domicilio','Domicilio'],['localidad','Localidad'],
   ['provincia','Provincia'],['codigo_postal','Código postal'],['telefono','Teléfono'],['foto','Foto'],
-  ['estado','Estado'],['distribuidor_nombre','Distribuidor']
+  ['fecha_ingreso','Fecha de ingreso'],['estado','Estado'],['fecha_ultimo_estado','Fecha de último estado'],['distribuidor_nombre','Distribuidor']
 ];
 function guideValue(row,key){
   const value=key==='distribuidor_nombre'?(row.distribuidor_nombre||row.distribuidor_raw):row[key];
