@@ -62,7 +62,11 @@ def test_photo_evidence_and_mobile_yes_no_controls():
             assert await page.locator('#visitPhotosRows tbody tr td:first-child').all_text_contents() == ['6255448']
             expected='6255448\t2000018857041302\t48200354755\tPINTURERIAS MM TIMARO S.R.L\tFLEX\tQuiroga tatiana\tSargento Cabral 1398\tWilde\tBuenos Aires\t1875\t—\tNo\t1RVT - 1° VISITA\t47013362P - ERCILA MORALES PR PM, LUIS ALBERTO'
             assert '\t'.join((await page.locator('#visitPhotosRows tbody tr td').all_text_contents())[:14]) == expected
-            assert await page.evaluate('(row)=>guideTSV([row])', job['rows'][1]) == expected
+            guide = dict(job['rows'][1], fecha_ingreso='07/10/2026', fecha_ultimo_estado='08/10/2026')
+            fields = expected.split('\t')
+            fields.insert(12, guide['fecha_ingreso'])
+            fields.insert(14, guide['fecha_ultimo_estado'])
+            assert await page.evaluate('(row)=>guideTSV([row])', guide) == '\t'.join(fields)
             await page.evaluate("Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{window.copied=text}}})")
             await page.locator('#visitPhotosRows [data-guide-action="copy"]').click()
             assert await page.evaluate('window.copied') == expected + '\t—\t—'

@@ -350,6 +350,10 @@ const guideColumns=[
   ['provincia','Provincia'],['codigo_postal','Código postal'],['telefono','Teléfono'],['foto','Foto'],
   ['fecha_ingreso','Fecha de ingreso'],['estado','Estado'],['fecha_ultimo_estado','Fecha de último estado'],['distribuidor_nombre','Distribuidor']
 ];
+const visitColumns=[
+  ...guideColumns.filter(([key])=>key!=='fecha_ingreso' && key!=='fecha_ultimo_estado'),
+  ['fotos_resumen','Fotos / visitas'],['fotos_pendientes','Pendientes']
+];
 function guideValue(row,key){
   const value=key==='distribuidor_nombre'?(row.distribuidor_nombre||row.distribuidor_raw):row[key];
   return value===null||value===undefined||String(value).trim()===''?'—':String(value);
@@ -361,7 +365,7 @@ async function copyGuideText(text){
 }
 function renderGuideTable(targetId,rows,contacts=false,page=0){
   const target=$(targetId),size=100,start=page*size,visible=rows.slice(start,start+size);
-  const baseColumns=targetId.startsWith('visitPhotos')?[...guideColumns,['fotos_resumen','Fotos / visitas'],['fotos_pendientes','Pendientes']]:guideColumns;
+  const baseColumns=targetId.startsWith('visitPhotos')?visitColumns:guideColumns;
   const columns=contacts?[...baseColumns,['distribuidor_dni','DNI distribuidor'],['distribuidor_telefono','Tel. distribuidor']]:baseColumns;
   if(!rows.length){target.innerHTML='<p class="muted">No hay guías que coincidan con este filtro.</p>';target.onclick=null;return;}
   target.innerHTML=`<div class="guide-tools"><span>${start+1}–${Math.min(start+size,rows.length)} de ${rows.length} guías</span><button class="secondary" data-guide-action="copy-all">Copiar guías</button></div><p class="muted small">Deslizá la tabla hacia los costados para ver todas las columnas.</p><div class="guide-table-scroll" tabindex="0" role="region" aria-label="Resultados de guías"><table class="guide-table"><thead><tr>${columns.map(([,label])=>`<th scope="col">${esc(label)}</th>`).join('')}<th scope="col">Acción</th></tr></thead><tbody>${visible.map((row,i)=>{
