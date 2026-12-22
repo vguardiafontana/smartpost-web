@@ -919,7 +919,7 @@ def _guide_date(*values) -> str:
                 date = datetime.fromisoformat(text)
             if date.tzinfo:
                 date = date.astimezone(timezone(timedelta(hours=-3)))
-            return date.strftime('%d/%m/%Y' if len(text) == 10 else '%d/%m/%Y %H:%M')
+            return date.strftime('%d/%m/%Y')
         except ValueError:
             continue
     return ''
