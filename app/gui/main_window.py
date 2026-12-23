@@ -32,6 +32,7 @@ from app.gui.visitas_fotos_page import VisitasFotosPage
 from app.gui.mensajes_choferes_page import DriverMessagesPage
 from app.gui.distribuidor_page import DistribuidorPage
 from app.gui.etiquetas_page import EtiquetasPage
+from app.gui.nocturnos_page import NocturnosPage
 
 
 class UpdateSignals(QObject):
@@ -217,16 +218,18 @@ class MainWindow(QMainWindow):
         settings.clicked.connect(self._settings); rail_layout.addWidget(settings)
         outer.addWidget(rail)
         sidebar = QFrame(); sidebar.setObjectName("sidebar"); sidebar.setFixedWidth(190)
-        side = QVBoxLayout(sidebar); side.setContentsMargins(16, 24, 16, 18); side.setSpacing(8)
+        side = QVBoxLayout(sidebar); side.setContentsMargins(16, 24, 16, 18); side.setSpacing(5)
         brand = QLabel("SmartPost"); brand.setObjectName("sidebarBrand"); side.addWidget(brand)
         label = QLabel("TU ESPACIO DE TRABAJO"); label.setObjectName("eyebrow"); side.addWidget(label)
-        side.addSpacing(28)
+        side.addSpacing(12)
+        sidebar.setStyleSheet("QPushButton#navButton {padding: 9px 12px;}")
         self.nav_buttons = {}
         for key, text in (("home_page", "Inicio"), ("cambio_estado_v2_page", "Cambio de estado v2"),
                           ("cambio_estado_page", "Cambio de estado v1"), ("reports_page", "Reportes y Visitas"),
                           ("denuncias_page", "Denuncias"), ("busqueda_guias_page", "Búsqueda de guías"),
                           ("visitas_fotos_page", "Visitas sin foto"), ("mensajes_choferes_page", "Mensajes a choferes"),
-                          ("distribuidor_page", "Distribuidor"), ("etiquetas_page", "Creación de etiquetas")):
+                          ("distribuidor_page", "Distribuidor"), ("etiquetas_page", "Creación de etiquetas"),
+                          ("nocturnos_page", "Reportes nocturnos")):
             button = QPushButton(text); button.setObjectName("navButton"); button.setCheckable(True)
             button.clicked.connect(lambda checked=False, key=key: self._navigate(key))
             self.nav_buttons[key] = button; side.addWidget(button)
@@ -275,6 +278,9 @@ class MainWindow(QMainWindow):
         self.etiquetas_page = EtiquetasPage()
         self.etiquetas_page.back_requested.connect(lambda: self.stack.setCurrentWidget(self.home_page))
         self.stack.addWidget(self.etiquetas_page)
+        self.nocturnos_page = NocturnosPage()
+        self.nocturnos_page.back_requested.connect(lambda: self.stack.setCurrentWidget(self.home_page))
+        self.stack.addWidget(self.nocturnos_page)
         self.stack.currentChanged.connect(self._sync_navigation)
         self._sync_navigation()
         self.statusBar().showMessage("Listo")
@@ -314,6 +320,7 @@ class MainWindow(QMainWindow):
             ("07", "Distribuidor", "Buscá un distribuidor y escribile directamente.", "distribuidor_page"),
             ("08", "Creación de etiquetas", "Creá guías nuevas y guardá sus etiquetas en PNG.", "etiquetas_page"),
             ("09", "Cambio de estado v1", "Actualizá pedidos desde Arribo de paquetes.", "cambio_estado_page"),
+            ("10", "Reportes nocturnos", "Consultá Clover BI y separá los QR Flex y Ecommerce de Epresis.", "nocturnos_page"),
         )
         for index, (number, title, body, target) in enumerate(modules):
             card = self._module_card(title, body, "Abrir módulo", number)
@@ -540,7 +547,9 @@ class MainWindow(QMainWindow):
         item=QTableWidgetItem(text);item.setTextAlignment(Qt.AlignCenter);colors={"ok":QColor("#25433d"),"warn":QColor("#463c2b"),"bad":QColor("#4b303d")};item.setBackground(QBrush(colors[kind]));self.summary.setItem(row,col,item)
 
     def _settings(self):
-        if SettingsDialog(self).exec():self._load_sellers_table()
+        if SettingsDialog(self).exec():
+            self._load_sellers_table()
+            self.nocturnos_page.update_export_labels()
 
     def _login_whatsapp(self):
         from app.delivery.gateway import motor_elegido

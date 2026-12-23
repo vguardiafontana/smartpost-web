@@ -46,6 +46,15 @@ class SettingsDialog(QDialog):
         self.wa_engine.addItem("WhatsApp Web (compatibilidad)", "playwright")
         self.wa_engine.setCurrentIndex(self.wa_engine.findData(self.cfg["whatsapp"].get("engine", "baileys")))
         wa_form.addRow("Motor de WhatsApp:", self.wa_engine)
+        self.night_groups = {}
+        for hour in (21, 23):
+            field = QLineEdit(str(self.cfg.get("nocturnos", {}).get(f"grupo_{hour}") or ""))
+            field.setPlaceholderText("Nombre exacto del grupo de WhatsApp")
+            self.night_groups[hour] = field
+            wa_form.addRow("Grupo de las 21:" if hour == 21 else "Grupo 23 FLEX y Same Day:", field)
+        note = QLabel("Los botones Enviar mandan el reporte directamente. Exportar sin enviar sólo guarda los archivos. Editá los mensajes en la pestaña Nocturnos.")
+        note.setWordWrap(True)
+        wa_form.addRow(note)
         from app.gui.whatsapp_tools import bind_group, review_files, test_delivery
 
         group_button = QPushButton("Elegir grupo de WhatsApp")
@@ -63,6 +72,22 @@ class SettingsDialog(QDialog):
         hint = QLabel("Usá {date} donde deba aparecer la fecha seleccionada, por ejemplo 18/09.")
         hint.setWordWrap(True); wa_form.addRow(hint)
         tabs.addTab(wa, "WhatsApp")
+
+        from app.nocturnos.reports import DEFAULT_MESSAGES
+        night = QWidget()
+        nf = QFormLayout(night)
+        self.night_messages = {}
+        for key, label in (("21", "Reporte de las 21"), ("23", "Reporte de las 23 · FLEX"), ("sameday", "Same Day")):
+            message = QLineEdit(self.cfg.get("nocturnos", {}).get("mensaje_" + key, DEFAULT_MESSAGES[key]))
+            message.setPlaceholderText("Vacío para enviar sin mensaje")
+            self.night_messages[key] = message
+            nf.addRow(label, message)
+        note = QLabel("Usá {fecha} para insertar el día y mes de hoy. El mensaje acompaña la foto principal. "
+                      "Las capturas de En ruta se envían después, sin repetir el mensaje. "
+                      "FLEX y Same Day comparten el grupo de las 23 de la pestaña WhatsApp.")
+        note.setWordWrap(True)
+        nf.addRow(note)
+        tabs.addTab(night, "Nocturnos")
 
         # Visitas
         visits = QWidget(); vv = QVBoxLayout(visits)
@@ -289,6 +314,15 @@ class SettingsDialog(QDialog):
             "seller_groups": den_groups,
         }
 
+        for key, field in self.night_messages.items():
+            self.cfg.setdefault("nocturnos", {})["mensaje_" + key] = field.text().strip()
+        for hour, field in self.night_groups.items():
+            group = field.text().strip()
+            self.cfg.setdefault("nocturnos", {})[f"grupo_{hour}"] = group
+            bindings = self.cfg["whatsapp"].get("baileys_groups", {})
+            role = f"nocturnos:{hour}"
+            if role in bindings and bindings[role].get("titulo") != group:
+                bindings.pop(role)
         self.cfg["whatsapp"]["attachment_caption"] = message
         self.cfg["whatsapp"]["headless"] = self.wa_headless.isChecked()
         self.cfg["visitas"] = {

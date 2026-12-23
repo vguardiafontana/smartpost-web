@@ -20,7 +20,10 @@ export async function send(socket, method, args, destination, event, messages, t
     }
     const file = await stat(args.ruta).catch(() => null);
     if (!file?.isFile() || file.size < 1 || file.size > 50 * 1024 * 1024) throw new ProtocolError('FILE_INVALID');
-    content = { document: { url: args.ruta }, fileName: args.nombre, mimetype: args.mime };
+    const nightPhoto = args.mime === 'image/png' && /^Reporte (21|23) - .+\.png$/i.test(args.nombre);
+    content = nightPhoto
+      ? { image: { url: args.ruta }, mimetype: args.mime }
+      : { document: { url: args.ruta }, fileName: args.nombre, mimetype: args.mime };
     if (args.texto) content.caption = args.texto;
   }
   beforeDispatch();

@@ -5,7 +5,7 @@ Set shell = CreateObject("WScript.Shell")
 root = fs.GetParentFolderName(WScript.ScriptFullName)
 shell.CurrentDirectory = root
 pythonw = ""
-For Each candidate In Array(root & "\.build-venv\Scripts\pythonw.exe", root & "\.venv\Scripts\pythonw.exe")
+For Each candidate In Array(root & "\runtime-portable\pythonw.exe", root & "\.build-venv\Scripts\pythonw.exe", root & "\.venv\Scripts\pythonw.exe")
     If fs.FileExists(candidate) Then
         pythonw = candidate
         Exit For

@@ -36,6 +36,8 @@ def bind_group(parent, cfg):
     dcfg = cfg.get("denuncias", {})
     roles = {"visitas": cfg.get("visitas", {}).get("whatsapp_group"),
              "denuncias:general": dcfg.get("whatsapp_group")}
+    for hour, field in getattr(parent, "night_groups", {}).items():
+        roles[f"nocturnos:{hour}"] = field.text().strip()
     for seller, data in sellers.items():
         roles[f"reportes:seller:{seller}"] = data.get("whatsapp_group")
         roles[f"denuncias:seller:{seller}"] = data.get("whatsapp_group")

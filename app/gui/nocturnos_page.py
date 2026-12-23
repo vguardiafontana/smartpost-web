@@ -1,0 +1,553 @@
+import asyncio
+from collections import Counter
+from dataclasses import replace
+from app.core.utils import normalize_text
+from functools import partial
+
+from PySide6.QtCore import QDate, Qt, QThread, Signal, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QPixmap
+from PySide6.QtWidgets import (
+    QApplication, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFormLayout,
+    QGroupBox, QHBoxLayout, QMenu, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea,
+    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QSizePolicy,
+)
+
+from app.core.dates import operation_date
+from app.nocturnos import service as night
+from app.nocturnos.reports import produce, group_name
+
+
+class Task(QThread):
+    progress = Signal(str)
+
+    def __init__(self, parent, action, fn):
+        super().__init__(parent)
+        self.action, self.fn = action, fn
+        self.error = ""
+
+    def run(self):
+        try:
+            self.result = asyncio.run(self.fn())
+        except night.NightError as exc:
+            self.error = str(exc)
+        except Exception as exc:
+            hint = {
+                "send": "No pude procesar el reporte. Revisá Clover y WhatsApp antes de repetir.",
+                "export": "No pude generar el reporte. Revisá la conexión y la cuenta de Clover BI.",
+                "counts": "Revisá la conexión y la vinculación de Clover BI.",
+                "search": "Revisá la sesión de Epresis y cerrá otros procesos que la estén usando.",
+                "apply": "El lote pudo quedar parcial. Verificá los estados en Epresis antes de repetir.",
+            }
+            self.error = f"{hint[self.action]} ({type(exc).__name__})"
+        finally:
+            self.fn = None
+
+
+def combo(options):
+    widget = QComboBox()
+    for text, value in options:
+        widget.addItem(text, value)
+    return widget
+
+
+def calendar(offset=0):
+    day = operation_date()
+    field = QDateEdit(QDate(day.year, day.month, day.day).addDays(offset))
+    field.setCalendarPopup(True)
+    field.setDisplayFormat("dd/MM/yyyy")
+    return field
+
+
+def button(title, handler, primary=False):
+    widget = QPushButton(title)
+    widget.setProperty("primary", primary)
+    widget.clicked.connect(handler)
+    return widget
+
+
+def line(layout, *widgets):
+    row = QHBoxLayout()
+    for widget in widgets:
+        row.addWidget(QLabel(widget) if isinstance(widget, str) else widget)
+    row.addStretch()
+    layout.addLayout(row)
+
+
+OPTIONS = [("Sin cambio", None)] + [(name, value) for value, name in night.TARGETS.items()]
+KINDS = [("Todos los QR", ""), ("Flex", night.FLEX), ("Ecommerce", night.ECOM),
+         ("Sin verificar", night.UNKNOWN)]
+
+
+class StateCombo(QComboBox):
+    def wheelEvent(self, event):
+        # Desplazarse por la tabla no cambia ninguna decisión.
+        event.ignore()
+
+
+class LabelViewer(QDialog):
+    def __init__(self, owner, initial):
+        super().__init__(owner)
+        self.owner = owner
+        self.setWindowTitle("Códigos QR de Epresis")
+        self.resize(1030, 880)
+        layout = QVBoxLayout(self)
+        self.kind = combo(KINDS)
+        self.kind.setCurrentIndex(owner.kind.currentIndex())
+        self.search = QLineEdit(owner.query.text())
+        self.search.setPlaceholderText("Buscá por dirección, guía, remito o destinatario")
+        self.search.setClearButtonEnabled(True)
+        filters = QHBoxLayout()
+        filters.addWidget(self.kind)
+        filters.addWidget(self.search, 1)
+        layout.addLayout(filters)
+        self.caption = QLabel()
+        self.caption.setAlignment(Qt.AlignCenter)
+        self.caption.setTextFormat(Qt.PlainText)
+        self.caption.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        layout.addWidget(self.caption)
+        self.photo = QLabel()
+        self.photo.setAlignment(Qt.AlignCenter)
+        self.photo.setMinimumSize(250, 240)
+        self.photo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+        self.photo.setStyleSheet("background:white;color:#181822;")
+        self.previous = button("← Anterior", lambda: self.step(-1))
+        self.next = button("Siguiente →", lambda: self.step(1))
+        panel = QHBoxLayout()
+        panel.addWidget(self.previous)
+        panel.addWidget(self.photo, 1)
+        panel.addWidget(self.next)
+        layout.addLayout(panel, 1)
+        line(layout, button("Volver a la lista", self.accept))
+        for btn in self.findChildren(QPushButton):
+            btn.setAutoDefault(False)
+            btn.setFocusPolicy(Qt.NoFocus)
+        self.kind.setFocusPolicy(Qt.ClickFocus)
+        self.photo.setFocusPolicy(Qt.StrongFocus)
+        self.search.returnPressed.connect(self.photo.setFocus)
+        self.search.textChanged.connect(self.reload)
+        self.kind.currentIndexChanged.connect(self.reload)
+        self.reload()
+        if initial in self.matches:
+            self.pos = self.matches.index(initial)
+            self.render()
+        self.photo.setFocus()
+
+    def reload(self):
+        self.matches = self.owner.matches(self.kind.currentData(), self.search.text())
+        self.pos = 0
+        self.render()
+
+    def step(self, delta):
+        if 0 <= self.pos + delta < len(self.matches):
+            self.pos += delta
+            self.render()
+        self.photo.setFocus()
+
+    def keyPressEvent(self, event):
+        if not self.search.hasFocus():
+            if event.key() in (Qt.Key_Left, Qt.Key_Right):
+                self.step(1 if event.key() == Qt.Key_Right else -1)
+                return
+        super().keyPressEvent(event)
+
+    def render(self):
+        count = len(self.matches)
+        row = self.owner.rows[self.matches[self.pos]] if count else None
+        self.previous.setEnabled(self.pos > 0)
+        self.next.setEnabled(self.pos + 1 < count)
+        self.pix = QPixmap()
+        self.photo.clear()
+        if row is None:
+            self.caption.setText("Sin coincidencias")
+            return
+        self.caption.setText(f"{self.pos+1} / {count}    ·    Guía {row.guide}    ·    {row.kind}    ·    {night.STATES.get(row.state, night.TARGETS.get(row.state, "—"))}")
+        if row.image and self.pix.loadFromData(row.image):
+            self.fit()
+        else:
+            self.photo.setText("No se pudo verificar el QR de esta guía.")
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit()
+
+    def fit(self):
+        if hasattr(self, "pix") and not self.pix.isNull():
+            side = max(1, int(min(self.photo.width(), self.photo.height()) * 0.87))
+            self.photo.setPixmap(self.pix.scaled(side, side, Qt.KeepAspectRatio, Qt.FastTransformation))
+
+
+class NocturnosPage(QScrollArea):
+    back_requested = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.setWidgetResizable(True)
+        self.setFrameShape(QScrollArea.NoFrame)
+        body = QWidget()
+        self.setWidget(body)
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(2, 0, 2, 0)
+        layout.setSpacing(6)
+        title = QLabel("Reportes nocturnos")
+        title.setStyleSheet("font-size:22px;font-weight:700")
+        self.rows = []
+        self.index = []
+        self.service = combo([("FLEX", "flex"), ("Same Day", "ecommerce"),
+                              ("24-48", "ecommerce2448"), ("Todos", night.ALL)])
+        self.state = combo([("En la puerta", [night.DOOR]), ("En ruta", [night.ROUTE]),
+                            ("Ambos", [night.DOOR, night.ROUTE])])
+        self.start, self.end = calendar(), calendar(1)
+        self.export21 = button("Enviar reporte de las 21", lambda: self.export(21, send=True), True)
+        self.export23 = button("Enviar 23 · FLEX", lambda: self.export(23, "flex", send=True), True)
+        self.export_sd = button("Enviar Same Day", lambda: self.export(23, "ecommerce", send=True), True)
+        self.local = QPushButton("Exportar sin enviar")
+        self.local.setStyleSheet("QPushButton {font-size:12px; padding:6px 22px 6px 10px;}")
+        menu = QMenu(self.local)
+        self.local21 = menu.addAction("21 h · Efectividad por zona")
+        self.local21.triggered.connect(lambda: self.export(21))
+        menu.addAction("23 h · FLEX + En ruta").triggered.connect(lambda: self.export(23, "flex"))
+        menu.addAction("Same Day + En ruta").triggered.connect(lambda: self.export(23, "ecommerce"))
+        self.local.setMenu(menu)
+        line(layout, button("← Inicio", self.back_requested.emit), title,
+             button("Vincular Clover BI", self.link))
+        line(layout, self.export21, self.export23, self.export_sd, self.local)
+        self.destinations = QLabel()
+        self.destinations.setTextFormat(Qt.PlainText)
+        self.destinations.setWordWrap(True)
+        layout.addWidget(self.destinations)
+        self.session = {}
+        self.polling = False
+        self.pending_link = None
+        self.revision = 0
+        self.timer = QTimer(self)
+        self.timer.setTimerType(Qt.PreciseTimer)
+        self.timer.setInterval(10000)
+        self.timer.timeout.connect(self.poll)
+        group = QGroupBox("Corte personalizado   ·   Clover BI y Epresis")
+        top = QVBoxLayout(group)
+        layout.addWidget(group)
+        line(top, "Desde", self.start, "Hasta", self.end, self.service, self.state,
+             button("Buscar etiquetas", self.search, True))
+        self.metrics = QLabel()
+        self.metrics.setStyleSheet("font-size:16px;font-weight:600;color:#c3b8ff")
+        line(top, self.metrics, button("Consultar Clover", self.counts))
+        self.kind = combo(KINDS)
+        self.query = QLineEdit()
+        self.query.setPlaceholderText("Dirección, guía, remito, destinatario…")
+        self.query.setClearButtonEnabled(True)
+        self.view = button("Ver etiquetas", self.preview, True)
+        self.copy = button("Copiar guías", self.copy_visible)
+        tools = QHBoxLayout()
+        for w in [self.kind, self.query, self.view, self.copy]:
+            tools.addWidget(w, 1 if w is self.query else 0)
+        layout.addLayout(tools)
+        self.summary = QLabel()
+        layout.addWidget(self.summary)
+        self.table = QTableWidget(0, 7)
+        self.table.setHorizontalHeaderLabels(["Guía", "Remito", "Dirección", "Estado", "QR", "Nuevo estado", "Resultado"])
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.verticalHeader().hide()
+        self.table.verticalHeader().setDefaultSectionSize(43)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setAlternatingRowColors(True)
+        self.table.setMinimumHeight(165)
+        self.table.cellDoubleClicked.connect(lambda i, col: self.preview(i))
+        for i, width in enumerate([90, 128, 180, 105, 105, 167, 112]):
+            self.table.setColumnWidth(i, width)
+        layout.addWidget(self.table, 1)
+        self.bulk = combo(OPTIONS)
+        self.bulk.setCurrentIndex(1)
+        self.assign_btn = button("Asignar a visibles", self.assign_visible)
+        self.apply = button("Aplicar cambios", self.confirm, True)
+        line(layout, self.bulk, self.assign_btn, self.apply)
+        self.notice = QLabel()
+        self.notice.setWordWrap(True)
+        self.notice.setTextFormat(Qt.PlainText)
+        layout.addWidget(self.notice)
+        self.kind.currentIndexChanged.connect(self.refresh)
+        self.query.textChanged.connect(self.refresh)
+        self.state.currentIndexChanged.connect(self.reset)
+        for signal in [self.start.dateChanged, self.end.dateChanged, self.service.currentIndexChanged]:
+            signal.connect(self.clear_metrics)
+            signal.connect(self.reset)
+        self.clear_metrics()
+        self.reset()
+
+    def clear_metrics(self):
+        self.revision += 1
+        self.export21.setEnabled(False)
+        self.local21.setEnabled(False)
+        self.metrics.setText("Clover BI     ·     En la puerta   —          En ruta   —")
+
+    def show_metrics(self, result):
+        door, route = result
+        self.export21.setEnabled(door == 0)
+        self.local21.setEnabled(door == 0)
+        self.export21.setToolTip("Disponible cuando no quedan pedidos en la puerta.")
+        self.metrics.setText(f"Clover BI     ·     En la puerta   {door}          En ruta   {route}")
+
+    def reset(self):
+        self.rows, self.index = [], []
+        self.table.setRowCount(0)
+        self.kind.setCurrentIndex(0)
+        self.query.clear()
+        self.notice.setText("Elegí los filtros y buscá etiquetas. Consultar Clover sólo actualiza los contadores.")
+        self.refresh()
+
+    def link(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Vincular Clover BI")
+        form = QFormLayout(dialog)
+        user, password = QLineEdit(), QLineEdit()
+        password.setEchoMode(QLineEdit.Password)
+        form.addRow("Correo", user)
+        form.addRow("Contraseña", password)
+        form.addRow(QLabel("La cuenta se guarda en las credenciales de Windows."))
+        buttons = QDialogButtonBox()
+        buttons.addButton("Vincular", QDialogButtonBox.AcceptRole)
+        buttons.addButton("Cancelar", QDialogButtonBox.RejectRole)
+        form.addRow(buttons)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        if dialog.exec() and user.text().strip() and password.text():
+            self.counts((user.text().strip(), password.text()))
+        password.clear()
+        dialog.deleteLater()
+
+    def filters(self):
+        return self.start.date().toPython(), self.end.date().toPython(), self.service.currentData()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.clear_metrics()
+        self.update_export_labels()
+        self.timer.start()
+        self.poll()
+
+    def hideEvent(self, event):
+        self.timer.stop()
+        super().hideEvent(event)
+
+    def poll(self):
+        if self.isVisible() and not self.polling:
+            self.counts(automatic=True)
+
+    def counts(self, credentials=None, automatic=False):
+        if self.polling:
+            if credentials:
+                self.pending_link = credentials
+                self.clear_metrics()
+                return
+            if not automatic:
+                self.notice.setText("Clover se está actualizando. Probá en unos segundos.")
+            return
+        if credentials:
+            self.clear_metrics()
+        self.polling = True
+        task = Task(self, "counts", partial(night.clover, *self.filters(), credentials or None,
+                                            session=self.session))
+        task.version = self.revision
+        task.manual = not automatic
+        task.finished.connect(self.counts_done)
+        task.start()
+
+    def counts_done(self):
+        task = self.sender()
+        self.polling = False
+        task.deleteLater()
+        if self.pending_link:
+            credentials, self.pending_link = self.pending_link, None
+            self.counts(credentials)
+            return
+        if task.version != self.revision:
+            self.poll()
+            return
+        if task.error:
+            self.clear_metrics()
+            self.metrics.setToolTip(task.error)
+            if task.manual:
+                QMessageBox.warning(self, "Clover BI", task.error)
+            return
+        self.show_metrics(task.result)
+        self.metrics.setToolTip("Actualización automática cada 10 segundos.")
+        if task.manual:
+            self.notice.setText("Contadores actualizados desde Clover BI.")
+
+    def update_export_labels(self):
+        cfg = night.load_config()
+        g21, shared = (group_name(cfg, hour) or "Falta configurar el grupo" for hour in (21, 23))
+        self.destinations.setText(f"WhatsApp    ·    21 h → {g21}    ·    FLEX y Same Day → {shared}")
+
+    def export(self, hour, forced_service=None, *, send=False):
+        if hour == 21 and not self.export21.isEnabled():
+            return
+        cfg = night.load_config()
+        if send and not group_name(cfg, hour):
+            QMessageBox.warning(self, "Falta el grupo de WhatsApp",
+                                f"Completá el grupo de las {hour} en Configuración → WhatsApp "
+                                "o elegí Exportar sin enviar.")
+            return
+        start, end, service = self.filters()
+        self.run_task("send" if send else "export",
+                      partial(produce, cfg, hour, start, end, forced_service or service,
+                              self.session.copy(), send=send))
+
+    def search(self):
+        self.reset()
+        self.poll()
+        self.run_task("search", partial(night.analyze, *self.filters(), self.state.currentData()))
+
+    def run_task(self, action, fn):
+        self.widget().setEnabled(False)
+        self.notice.setText({"search":"Consultando Epresis…", "export":"Guardando el reporte sin enviar…",
+                             "send":"Generando el reporte y enviando las fotos por Baileys…",
+                             "apply":"Verificando guías y aplicando cambios…"}[action])
+        task = Task(self, action, fn)
+        if action == "search":
+            task.fn = partial(fn, task.progress.emit)
+        task.progress.connect(self.notice.setText)
+        task.finished.connect(self.done)
+        task.start()
+
+    def done(self):
+        task = self.sender()
+        task.deleteLater()
+        self.widget().setEnabled(True)
+        if task.action in ("export", "send"):
+            self.clear_metrics()
+            self.poll()
+        if task.error:
+            self.notice.setText(task.error)
+            QMessageBox.warning(self, "Reportes nocturnos", task.error)
+            return
+        if task.action in ("export", "send"):
+            photo, status = task.result
+            self.notice.setText(status)
+            if task.action == "export":
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(photo.parent)))
+        elif task.action == "search":
+            self.rows = task.result
+            self.populate()
+            self.notice.setText("Revisá las propuestas. Sólo se aplican los cambios visibles."
+                                if self.rows else "Sin guías en Epresis con esos filtros.")
+        else:
+            by_id = {str(item.get("input_value")): item for item in task.result}
+            ok = 0
+            for i in self.pending:
+                row = self.rows[i]
+                item = by_id.get(row.guide, {})
+                success = item.get("change_status") in ("ok", "already_assigned")
+                if success:
+                    ok += 1
+                    row.state = row.target
+                    row.detail = "Confirmado"
+                    self.table.item(i, 3).setText(night.TARGETS[row.target])
+                else:
+                    row.detail = item.get("change_message") or item.get("message") or "Sin confirmar"
+                self.result_cell(i)
+            self.notice.setText(f"Confirmados {ok} de {len(self.pending)}. Volvé a consultar para actualizar los totales.")
+
+    def result_cell(self, i):
+        text = self.rows[i].detail
+        self.table.item(i, 6).setText(text)
+        self.table.item(i, 6).setToolTip(text)
+
+    def populate(self):
+        self.index = []
+        self.table.setRowCount(len(self.rows))
+        for i, row in enumerate(self.rows):
+            self.index.append(normalize_text(" ".join([row.guide, row.receipt, row.agent, row.customer,
+                                                        row.address, row.label_text, row.service])))
+            for j, text in enumerate((row.guide, row.receipt, row.address, night.STATES.get(row.state, night.TARGETS.get(row.state, "—")), row.kind,
+                                      "", row.detail)):
+                cell = QTableWidgetItem(text)
+                cell.setToolTip(text)
+                self.table.setItem(i, j, cell)
+            widget = StateCombo()
+            for name, value in OPTIONS:
+                if row.state != value:
+                    widget.addItem(name, value)
+            widget.setCurrentIndex(widget.findData(row.target) if row.target else 0)
+            widget.setEnabled(row.editable())
+            widget.currentIndexChanged.connect(partial(self.changed, i))
+            self.table.setCellWidget(i, 5, widget)
+        self.refresh()
+
+    def changed(self, i, index):
+        self.rows[i].target = self.table.cellWidget(i, 5).itemData(index)
+        self.refresh()
+
+    def matches(self, kind, query):
+        terms = normalize_text(query).split()
+        return [i for i, row in enumerate(self.rows) if (not kind or row.kind == kind)
+                and all(t in self.index[i] for t in terms)]
+
+    def selected(self):
+        return [i for i in self.visible if self.rows[i].editable() and self.rows[i].target]
+
+    def refresh(self):
+        self.visible = self.matches(self.kind.currentData(), self.query.text())
+        visible = set(self.visible)
+        for i in range(len(self.rows)):
+            self.table.setRowHidden(i, i not in visible)
+        counts = Counter(r.kind for r in self.rows)
+        self.summary.setText(f"Epresis   {len(self.rows)}    ·    Flex   {counts[night.FLEX]}    ·    "
+                             f"Ecommerce   {counts[night.ECOM]}    ·    Sin verificar   {counts[night.UNKNOWN]}    "
+                             f"·    Visibles   {len(visible)}")
+        self.view.setEnabled(bool(visible))
+        self.copy.setEnabled(bool(visible))
+        self.assign_btn.setEnabled(any(self.rows[i].editable() for i in visible))
+        selected = self.selected()
+        self.apply.setEnabled(bool(selected))
+        self.apply.setText(f"Aplicar cambios visibles ({len(selected)})")
+
+    def assign(self, i, target, refresh=True):
+        row = self.rows[i]
+        if not row.editable():
+            return
+        row.target = None if target == row.state else target
+        widget = self.table.cellWidget(i, 5)
+        widget.blockSignals(True)
+        widget.setCurrentIndex(widget.findData(row.target) if row.target else 0)
+        widget.blockSignals(False)
+        if refresh:
+            self.refresh()
+
+    def assign_visible(self):
+        for i in self.visible:
+            self.assign(i, self.bulk.currentData(), False)
+        self.refresh()
+        self.notice.setText("Asignación preparada. Podés ajustar las excepciones en la tabla.")
+
+    def copy_visible(self):
+        QApplication.clipboard().setText("\n".join(self.rows[i].guide for i in self.visible))
+        self.notice.setText("Copié las guías visibles.")
+
+    def preview(self, initial=None):
+        dialog = LabelViewer(self, initial if type(initial) is int else None)
+        dialog.setWindowState(Qt.WindowMaximized)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def confirm(self):
+        indices = self.selected()
+        if not indices:
+            return
+        chosen = [replace(self.rows[i], image=b"", label_text="") for i in indices]
+        counts = Counter(row.target for row in chosen)
+        summary = "\n".join(f"{night.TARGETS[k]}: {v}" for k, v in counts.items())
+        question = (f"Vas a cambiar {len(chosen)} guías visibles en Epresis.\n\n{summary}\n\n"
+                    "Las ocultas quedan afuera. El QR no acredita una entrega. "
+                    "Verificá los pedidos antes de confirmar. ¿Aplicar?")
+        if QMessageBox.question(self, "Confirmar cambios reales", question,
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        self.pending = indices
+        for i in indices:
+            self.rows[i].submitted = True
+            self.rows[i].detail = "Sin confirmar"
+            self.result_cell(i)
+            self.table.cellWidget(i, 5).setEnabled(False)
+        self.refresh()
+        self.run_task("apply", partial(night.apply_changes, chosen))

@@ -10,7 +10,7 @@ from playwright.async_api import async_playwright
 
 from app.core.runtime_paths import chromium_options
 from app.core.config import epresis_settings, resolve_path
-from app.cambio_estado.service import _filter_guide, _resolve_one
+from app.cambio_estado.service import _filter_guide, _resolve_one, _guide_info
 from app.cambio_estado.states import STATE_BY_ID
 from app.descarga.epresis_api import EpresisAPI
 from app.core.dates import business_now, operation_date
@@ -567,13 +567,20 @@ def agrupar_planillas_estados(by_planilla):
     return grouped
 
 
-async def change_states_v2(cfg, grupos, logger, selected_date=None):
+def night_match(row, guide, date_text, receipts):
+    return bool(row and str(row.get("id")) == guide
+                and str(row.get("fecha_ingreso_planta"))[:10] == date_text
+                and (str(row.get("remito") or "").strip(), row.get("servicio_codigo"),
+                     row.get("codigo_estado")) == receipts.get(guide))
+
+
+async def change_states_v2(cfg, grupos, logger, selected_date=None, *, night_receipts=None):
     pairs = preparar_grupos(grupos)
     return await change_state_v2(cfg, [item for item, _ in pairs], pairs[0][1], logger,
-                                 selected_date=selected_date, assignments=[state for _, state in pairs])
+                                 selected_date=selected_date, assignments=[state for _, state in pairs], night_receipts=night_receipts)
 
 
-async def change_state_v2(cfg: dict, identifiers: list[str], state_id: int, logger, selected_date=None, *, assignments=None) -> list[dict[str, Any]]:
+async def change_state_v2(cfg: dict, identifiers: list[str], state_id: int, logger, selected_date=None, *, assignments=None, night_receipts=None) -> list[dict[str, Any]]:
     """Cambio de estado por Rendición de Chofer, agrupado por planilla.
 
     Seguridad operativa:
@@ -630,6 +637,11 @@ async def change_state_v2(cfg: dict, identifiers: list[str], state_id: int, logg
             async def resolve_input(entry):
                 idx, value = entry
                 logger.info("[CAMBIO ESTADO V2] Resolviendo %s/%s: %s", idx, len(identifiers), value)
+                if night_receipts is not None:
+                    row = await _filter_guide(api, value)
+                    if not night_match(row, value, date_text, night_receipts):
+                        raise ValueError("La guía ya no coincide con la consulta nocturna. Volvé a buscar.")
+                    return _guide_info(row, value, "Guía")
                 return await _resolve_one(context, api, csrf, settings, arrival_url, _s(value), logger)
             resolved_inputs = await ordered_map(
                 enumerate(identifiers, start=1), resolve_input
