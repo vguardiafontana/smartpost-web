@@ -2,7 +2,8 @@
 from contextlib import asynccontextmanager
 from io import BytesIO
 import re
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
+from collections import Counter
 
 import keyring
 from openpyxl import load_workbook
@@ -69,42 +70,82 @@ async def dashboard():
             await browser.close()
 
 
-async def download_report():
+def _is_flex_response(response, day):
+    url = urlsplit(response.url)
+    query = parse_qs(url.query)
+    return (url.netloc == "smartpost.askcloverbi.com"
+            and url.path == "/api/diurno/efectividad-por-zona"
+            and query.get("tipo") == ["flex"]
+            and query.get("fechaDesde") == query.get("fechaHasta") == [day])
+
+
+def _verify_flex_sheet(raw, rows):
+    fields = ("zona_grupo", "subzona", "en_ruta", "primera_visita", "segunda_visita",
+              "tercera_visita", "en_la_puerta", "entregada", "reprogramacion",
+              "rechazado", "zona_peligrosa", "otro_estado", "total")
+    def signature(values):
+        zone, subzone, *counts = values
+        return (normalize_text(zone), normalize_text(subzone), *(int(n or 0) for n in counts))
+    try:
+        book = load_workbook(BytesIO(raw), data_only=True)
+        sheet = book["Efectividad por Zona"]
+        expected = Counter(signature([r[k] for k in fields]) for r in rows)
+        actual = Counter(signature(row) for row in sheet.iter_rows(
+            min_row=2, max_col=len(fields), values_only=True))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise NightError("No pude verificar el formato del reporte FLEX de Clover BI.") from exc
+    if not expected or expected != actual or book.active.title != sheet.title:
+        raise NightError("El Excel no coincide con las zonas y estados de FLEX. No se envió el reporte.")
+
+
+async def download_report(start):
+    day = start.isoformat()
     async with dashboard() as page:
         link = page.get_by_text("Reporte Diurno", exact=True).first
-        await link.wait_for()
         async with page.expect_response(lambda r: urlsplit(r.url).path == "/api/diurno/efectividad-por-zona") as pending:
             await link.click()
-        response = await pending.value
-        if not response.ok:
-            raise NightError("Clover no pudo cargar la efectividad por zona.")
-        await response.finished()
+        initial = await pending.value
+        await initial.finished()
         date_field = page.locator("input[type=date]")
-        report_date = await date_field.input_value()
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", report_date):
-            raise NightError("Revisá la fecha de Reporte Diurno en Clover BI.")
-        heading = page.locator("h2").filter(has_text=re.compile(r"^Efectividad por Zona\b", re.I))
+        flex = page.get_by_role("button", name="FLEX", exact=True)
+        if _is_flex_response(initial, day):
+            response = initial
+        else:
+            async with page.expect_response(lambda r: _is_flex_response(r, day)) as pending:
+                if await date_field.input_value() != day:
+                    await date_field.fill(day)
+                if "tipo-tab-btn--active" not in (await flex.get_attribute("class") or "").split():
+                    await flex.click()
+            response = await pending.value
+        if not response.ok or await date_field.input_value() != day:
+            raise NightError("Clover no pudo cargar FLEX para la fecha elegida.")
+        rows = await response.json()
+        if not isinstance(rows, list) or not rows:
+            raise NightError("Clover no devolvió zonas FLEX para la fecha elegida.")
+        heading = page.locator("h2").filter(has_text=re.compile(r"^Efectividad por Zona\s*—\s*FLEX$",re.I))
         export = heading.locator("..").get_by_role("button", name=re.compile("Exportar"))
         await export.scroll_into_view_if_needed()
         async with page.expect_download() as waiting:
             await export.click()
         download = await waiting.value
-        if not download.suggested_filename.startswith("diurno_zonas_") or report_date not in download.suggested_filename:
-            raise NightError("No pude verificar la fecha del Excel de Clover. Volvé a intentar.")
-        return report_date, (await download.path()).read_bytes()
+        if not download.suggested_filename.startswith(f"diurno_zonas_flex_{day}_"):
+            raise NightError("No pude confirmar que el Excel sea FLEX de la fecha elegida.")
+        raw = (await download.path()).read_bytes()
+        _verify_flex_sheet(raw, rows)
+        return day, raw
 
 
 async def export_report(start, end, service, session):
     async def verify():
-        door, _ = await clover(start, end, service, session=session)
+        door, _ = await clover(start, end, "flex", session=session)
         if door != 0:
-            raise NightError(f"Clover indica {door} pedidos en la puerta. No se exportó el reporte.")
+            raise NightError(f"Clover indica {door} pedidos FLEX en la puerta. No se exportó el reporte.")
     await verify()
-    day, raw = await download_report()
+    day, raw = await download_report(start)
     formatted = format_report(raw)
     await verify()
     folder = user_path("output/nocturnos") / day / business_now().strftime("%H%M%S-%f")
     folder.mkdir(parents=True)
-    path = folder / f"Reporte 21 - Efectividad por zona - {day}.xlsx"
+    path = folder / f"Reporte 21 FLEX - Efectividad por zona - {day}.xlsx"
     path.write_bytes(formatted)
     return path

@@ -41,6 +41,7 @@ class DenunciasPage(QWidget):
         self._lookup_queries = []
         self._extension_shipments = None
         self._extension_transfer = None
+        self._assistant_request = None
         self._pending_submit: bool | None = None
         self._build_ui()
 
@@ -267,6 +268,15 @@ class DenunciasPage(QWidget):
             'Después cerrá esa ventana antes de empezar la denuncia. '
             'La sesión quedará guardada para las próximas veces.')
 
+    def prepare_from_assistant(self, options):
+        if not self.lookup_btn.isEnabled():
+            raise ValueError("Ya hay una denuncia en curso. Esperá a que termine.")
+        self._pending_submit = None
+        self._assistant_request = options
+        self.bulk_input.setPlainText("\n".join(options["ids"]))
+        self.date.setDate(options["day"])
+        self._begin_lookup()
+
     def _lookup(self):
         self._pending_submit = None
         self._begin_lookup()
@@ -297,6 +307,7 @@ class DenunciasPage(QWidget):
         self.lookup_thread.start()
 
     def _lookup_finished(self, ok: bool, shipments, driver, detail: str):
+        request, self._assistant_request = self._assistant_request, None
         self._set_busy(False)
         if not ok:
             self._pending_submit = None
@@ -345,7 +356,18 @@ class DenunciasPage(QWidget):
                     self.street.setText(m.group(1).strip()); self.number.setText(m.group(2))
                 else:
                     self.street.setText(addr)
-        self._generate_narrative()
+        if request:
+            # No atribuir hechos al conductor a partir de los datos del envío.
+            self.random_narrative.setChecked(False)
+            self.narrative.setPlainText("\n".join(
+                f"{r['seller']} · Guía {r['guia']} · Remito {r['remito']}" for r in resolved))
+            self.logs.append("Borrador preparado. Revisá el domicilio del hecho, la hora y los datos del chofer. Completá el relato con lo ocurrido.")
+            if request.get("messages") and seller_messages:
+                self.logs.append("\n\n".join(m["seller"]+"\n"+m["message"] for m in seller_messages))
+            if request.get("open_site") and not unresolved:
+                self._open_denuncias_site()
+        else:
+            self._generate_narrative()
 
         if unresolved:
             self._pending_submit = None

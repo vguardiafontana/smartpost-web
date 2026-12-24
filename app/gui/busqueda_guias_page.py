@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QMessageBox, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView
 )
 
-from app.cambio_estado.service import extract_identifiers
+from app.busqueda_guias.service import extract_identifiers
 from app.gui.error_dialog import ErrorDialog
 from app.gui.splitters import panel_splitter
 from app.gui.workers import BusquedaGuiasWorker
@@ -126,15 +126,15 @@ class BusquedaGuiasPage(QWidget):
         root.addLayout(nav)
 
         help_text = QLabel(
-            "Pegá una o varias guías, remitos o Guías Agente. SmartPost busca cada envío en Epresis "
-            "y muestra todos los resultados en una tabla."
+            "Pegá guías, remitos o guías agente. Con 4 dígitos se busca primero por guía agente "
+            "(desde hace 7 días hasta hoy) y después por remito."
         )
         help_text.setWordWrap(True)
         help_text.setStyleSheet("color:#a5a7ba;")
         root.addWidget(help_text)
 
         self.input = QTextEdit()
-        self.input.setPlaceholderText("Ejemplo:\n6190808\n48081585158\n2000015167962061")
+        self.input.setPlaceholderText("Ejemplo:\n2085 2177 2223\n6190808\n48081585158\n2000015167962061")
         panels = panel_splitter(); root.addWidget(panels, 1)
         search_panel = QWidget(); search_layout = QVBoxLayout(search_panel)
         search_layout.setContentsMargins(0, 0, 0, 0)
@@ -214,7 +214,9 @@ class BusquedaGuiasPage(QWidget):
         self._render_rows(rows)
         found = sum(1 for r in rows if not r.get("error"))
         errors = len(rows) - found
-        self.summary.setText(f"{found} envío(s) encontrado(s) · {errors} sin resolver/error(es).")
+        repeated = sum(bool(r.get("aviso_busqueda")) for r in rows)
+        note = f" · {repeated} código(s) repetidos. Se muestra el ingreso más reciente." if repeated else ""
+        self.summary.setText(f"{found} envío(s) encontrado(s) · {errors} sin resolver/error(es).{note}")
 
     def _render_rows(self, rows):
         self.table.setSortingEnabled(False)
@@ -265,7 +267,12 @@ class BusquedaGuiasPage(QWidget):
                 else:
                     value = row.get(key, "")
                 item = QTableWidgetItem(str(value if value is not None and value != '' else "—"))
-                item.setToolTip(str(value or ""))
+                hint = str(value or "")
+                if key == "guia" and row.get("tipo_detectado"):
+                    hint = f"{row['tipo_detectado']} {row.get('entrada', '')}"
+                    if row.get("aviso_busqueda"):
+                        hint += " · " + row["aviso_busqueda"]
+                item.setToolTip(hint)
                 item.setTextAlignment(Qt.AlignVCenter | Qt.AlignLeft)
                 self.table.setItem(r, c, item)
         self.table.resizeRowsToContents()

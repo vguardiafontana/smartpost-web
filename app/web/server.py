@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 
 from app.cambio_estado.service import analyze_identifiers, extract_identifiers
 from app.cambio_estado.states import STATES, STATE_BY_ID
-from app.busqueda_guias.service import search_shipments
+from app.busqueda_guias.service import search_shipments, extract_identifiers as extract_search_identifiers
 from app.core.config import load_config, resolve_path
 from app.core.dates import operation_date
 from app.core.logging import setup_logging
@@ -435,7 +435,7 @@ def create_app(
     @app.post("/api/search-guides")
     async def search_guides(body: SearchGuidesBody, smartpost_session: str | None = Cookie(default=None, alias=COOKIE_NAME)) -> dict[str, Any]:
         require_auth(smartpost_session)
-        identifiers = extract_identifiers(body.text)
+        identifiers = extract_search_identifiers(body.text)
         if not identifiers:
             raise HTTPException(status_code=400, detail="Pegá al menos una guía, remito o guía agente.")
         if len(identifiers) > 250:

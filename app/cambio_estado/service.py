@@ -190,12 +190,12 @@ async def _filter_guide(api: EpresisAPI, guide: str):
     return row
 
 
-async def _resolve_one(context, api: EpresisAPI, csrf: str, settings: dict, arrival_url: str, value: str, logger) -> ResolvedGuide:
+async def _resolve_one(context, api: EpresisAPI, csrf: str, settings: dict, arrival_url: str, value: str, logger, *, agent_lookup=None) -> ResolvedGuide:
     # 1) Guía normal. En la pantalla de Arribo el input se llama retiro_id; validamos
     # el número con /guias/filter para que ANALIZAR nunca haga un cambio destructivo.
     try:
         row = await _filter_guide(api, value)
-        if row is not None:
+        if row is not None and (agent_lookup is None or str(row.get("id") or row.get("retiro_id")) == value):
             return _guide_info(row, value, "Guía")
     except Exception as exc:
         logger.info("[CAMBIO ESTADO] %s no resolvió como guía: %s", value, exc)
@@ -213,7 +213,7 @@ async def _resolve_one(context, api: EpresisAPI, csrf: str, settings: dict, arri
         )
         rows = _find_rows(data)
         exact = [r for r in rows if str(r.get("remito") or _get_nested(r, ("dato_flex", "shipping_id")) or "").strip() == value]
-        row = exact[0] if exact else (rows[0] if len(rows) == 1 else None)
+        row = exact[0] if exact else (rows[0] if len(rows) == 1 and agent_lookup is None else None)
         if row is not None:
             info = _guide_info(row, value, "Remito")
             if info.retiro_id:
@@ -221,6 +221,9 @@ async def _resolve_one(context, api: EpresisAPI, csrf: str, settings: dict, arri
                 return _guide_info(enriched or row, value, "Remito")
     except Exception as exc:
         logger.info("[CAMBIO ESTADO] %s no resolvió como remito: %s", value, exc)
+
+    if agent_lookup is not None:
+        return await agent_lookup(api, value)
 
     # 3) Guía Agente: devuelve al menos id y guiaAgente. Enriquecemos por guía.
     try:

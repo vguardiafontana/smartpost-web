@@ -12,16 +12,24 @@ from playwright.async_api import async_playwright
 from app.mensajes_choferes.telefonos import primer_valido
 from app.busqueda_guias.distributor_profiles import documento, related_phones
 from app.core.runtime_paths import chromium_options
+from app.core.dates import operation_date
 from app.core.config import epresis_settings, resolve_path
 from app.descarga.epresis_api import EpresisAPI
 from app.core.async_utils import ordered_map
 from app.etiquetas.preparacion import altura_valida, direccion_etiqueta
 from app.cambio_estado.service import (
-    extract_identifiers,
+    _guide_info,
+    ResolvedGuide,
     _filter_guide,
     _resolve_one,
     _get_nested,
 )
+
+
+def extract_identifiers(text: str) -> list[str]:
+    """Sólo Búsqueda de guías admite códigos cortos. Conserva ceros iniciales."""
+    text = re.sub(r"(?<!\d)(?:\d{1,2}[-/]\d{1,2}[-/]\d{4}|\d{4}[-/]\d{1,2}[-/]\d{1,2})(?!\d)", " ", text or "")
+    return list(dict.fromkeys(re.findall(r"(?<!\d)\d{4,20}(?!\d)", text)))
 
 
 def _s(value: Any) -> str:
@@ -1140,6 +1148,73 @@ def _exact_registry_identity(dni_key: str, excel_dist: dict) -> bool:
                 and excel_dist.get("dni") == dni_key and not excel_dist.get("ambiguous"))
 
 
+async def _reference_rows(api, value, field, today):
+    """En la grilla fecha_remito filtra el alta, fecha_ingreso_planta es depósito."""
+    start = today - timedelta(days=7)
+    payload = api.make_payload("", today.strftime("%d/%m/%Y"), False)
+    payload.update(fecha_ingreso_planta="", limit="100")
+    payload[field] = value
+    agent = field == "guia_agente"
+    if agent:
+        payload["fecha_remito"] = f"{start:%d/%m/%Y} - {today:%d/%m/%Y}"
+    candidates = {}
+    seen = set()
+    while True:
+        payload["offset"] = str(len(seen))
+        result = await api._post_pairs(api.settings["filter_path"], list(payload.items()), "buscar referencia de guía")
+        rows = result["rows"]
+        for row in rows:
+            guide = _s(row.get("id") or row.get("retiro_id"))
+            if not guide.isdigit() or guide in seen:
+                raise ValueError("Epresis cambió los resultados. Volvé a buscar.")
+            seen.add(guide)
+            raw = (row.get("guia_agente") or row.get("guiaAgente")) if agent else (row.get("remito") or row.get("rto_cliente"))
+            if _unwrap_excel(raw) != value:
+                continue
+            text = _guide_date(row.get("fecha_hora"), row.get("fecha_ingreso"))
+            day = datetime.strptime(text, "%d/%m/%Y").date() if text else None
+            if agent and (not day or not start <= day <= today):
+                continue
+            candidates[guide] = (day, row)
+        if not result.get("has_more") and len(seen) >= int(result["total"]):
+            break
+        if not rows:
+            raise ValueError("Epresis devolvió una búsqueda incompleta. Volvé a intentar.")
+    if not candidates:
+        return None
+    if len(candidates)>1 and any(not day for day,_ in candidates.values()):
+        raise ValueError("Hay varios envíos sin fecha verificable. Buscá por número de guía.")
+    last = max(day for day,_ in candidates.values())
+    latest = [row for day,row in candidates.values() if day==last]
+    if len(latest)>1:
+        raise ValueError("Hay varios envíos con ese código en la misma fecha. Buscá por número de guía.")
+    row = latest[0]
+    info = _guide_info(row, value, "Guía Agente" if agent else "Remito")
+    if len(candidates)>1:
+        info.message = f"Más reciente de {len(candidates)} coincidencias"
+    if info.retiro_id:
+        if not hasattr(api, "_guide_cache"):
+            api._guide_cache = {}
+        api._guide_cache[str(info.retiro_id)] = row
+    return info
+
+
+async def _recent_agent(api, value):
+    today = api.lookup_day
+    try:
+        result = await _reference_rows(api, value, "guia_agente", today)
+        if not result and len(value)==4:
+            result = await _reference_rows(api, value, "rto_cliente", today)
+    except ValueError:
+        raise
+    except Exception:
+        raise ValueError("No pude verificar el código en Epresis. Volvé a buscar.") from None
+    if result:
+        return result
+    return ResolvedGuide(value, resolution_status="unresolved",
+        message=f"Sin coincidencia por guía o remito ni por Guía Agente del {today-timedelta(days=7):%d/%m/%Y} al {today:%d/%m/%Y}.")
+
+
 async def search_shipments(cfg: dict, identifiers: list[str], logger, *, for_labels: bool = False) -> list[dict[str, str]]:
     """Búsqueda masiva no destructiva de guía/remito/Guía Agente."""
     from app.descarga.auth import ensure_authenticated, extract_csrf_token
@@ -1183,9 +1258,16 @@ async def search_shipments(cfg: dict, identifiers: list[str], logger, *, for_lab
             # Las fichas ya leídas se reutilizan durante esta búsqueda.
             distributor_excel_index = None
             direct_distributor_cache = {}
-            resolved_inputs = await ordered_map(
-                identifiers, lambda value: _resolve_one(context, api, csrf, settings, arrival_url, str(value).strip(), logger)
-            )
+            api.lookup_day = operation_date()
+
+            async def lookup(value):
+                value = str(value).strip()
+                if len(value) == 4 and value.isdigit():
+                    return await _recent_agent(api, value)
+                return await _resolve_one(context, api, csrf, settings, arrival_url, value, logger,
+                                          agent_lookup=_recent_agent)
+
+            resolved_inputs = await ordered_map(identifiers, lookup)
             # Las consultas de grilla son independientes y de solo lectura.
             # Compartir el resultado por guía evita releerla cuando aparece
             # por varios identificadores, sin reutilizar una ficha equivocada.
@@ -1216,6 +1298,8 @@ async def search_shipments(cfg: dict, identifiers: list[str], logger, *, for_lab
                     details = _details_from_row(row, guide, for_labels=for_labels)
                     details["entrada"] = value
                     details["tipo_detectado"] = resolved.detected_type
+                    if getattr(resolved, "message", ""):
+                        details["aviso_busqueda"] = resolved.message
 
                     if for_labels:
                         _label_buyer_columns(details, row)

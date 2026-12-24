@@ -222,14 +222,14 @@ class MainWindow(QMainWindow):
         brand = QLabel("SmartPost"); brand.setObjectName("sidebarBrand"); side.addWidget(brand)
         label = QLabel("TU ESPACIO DE TRABAJO"); label.setObjectName("eyebrow"); side.addWidget(label)
         side.addSpacing(12)
-        sidebar.setStyleSheet("QPushButton#navButton {padding: 9px 12px;}")
+        sidebar.setStyleSheet("QPushButton#navButton {padding: 7px 12px;}")
         self.nav_buttons = {}
         for key, text in (("home_page", "Inicio"), ("cambio_estado_v2_page", "Cambio de estado v2"),
                           ("cambio_estado_page", "Cambio de estado v1"), ("reports_page", "Reportes y Visitas"),
                           ("denuncias_page", "Denuncias"), ("busqueda_guias_page", "Búsqueda de guías"),
                           ("visitas_fotos_page", "Visitas sin foto"), ("mensajes_choferes_page", "Mensajes a choferes"),
                           ("distribuidor_page", "Distribuidor"), ("etiquetas_page", "Creación de etiquetas"),
-                          ("nocturnos_page", "Reportes nocturnos")):
+                          ("nocturnos_page", "Reportes nocturnos"), ("ia_page", "Asistente IA")):
             button = QPushButton(text); button.setObjectName("navButton"); button.setCheckable(True)
             button.clicked.connect(lambda checked=False, key=key: self._navigate(key))
             self.nav_buttons[key] = button; side.addWidget(button)
@@ -281,10 +281,35 @@ class MainWindow(QMainWindow):
         self.nocturnos_page = NocturnosPage()
         self.nocturnos_page.back_requested.connect(lambda: self.stack.setCurrentWidget(self.home_page))
         self.stack.addWidget(self.nocturnos_page)
+        from app.gui.ia_page import IAPage
+        self.ia_page = IAPage(self._assistant_action)
+        self.ia_page.back_requested.connect(lambda: self.stack.setCurrentWidget(self.home_page))
+        self.stack.addWidget(self.ia_page)
         self.stack.currentChanged.connect(self._sync_navigation)
         self._sync_navigation()
         self.statusBar().showMessage("Listo")
         self._load_sellers_table()
+
+    def _assistant_action(self, plan):
+        from app.ia.assistant import claim, report_summary
+        o = plan.options
+        action = o["action"]
+        claim(plan)
+        if action == "sitio":
+            self.denuncias_page._open_denuncias_site()
+        elif action == "descargas":
+            self.denuncias_page._open_downloads()
+        elif action == "denuncia":
+            self.denuncias_page.prepare_from_assistant(o)
+            self._navigate("denuncias_page")
+        elif action in ("ruta_sd", "reportes"):
+            if not self.run_btn.isEnabled():
+                raise ValueError("Ya hay un proceso en curso. Esperá a que termine.")
+            if report_summary(load_config(),o) != plan.items[0][0]:
+                raise ValueError("Cambió la configuración de los reportes. Volvé a presionar Enter.")
+            self._navigate("reports_page")
+            self.date.setDate(o["day"])
+            self._start_pipeline(not o["send"],sameday_only=action=="ruta_sd")
 
     def _navigate(self, name):
         self.stack.setCurrentWidget(getattr(self, name))
@@ -321,6 +346,7 @@ class MainWindow(QMainWindow):
             ("08", "Creación de etiquetas", "Creá guías nuevas y guardá sus etiquetas en PNG.", "etiquetas_page"),
             ("09", "Cambio de estado v1", "Actualizá pedidos desde Arribo de paquetes.", "cambio_estado_page"),
             ("10", "Reportes nocturnos", "Consultá Clover BI y separá los QR Flex y Ecommerce de Epresis.", "nocturnos_page"),
+            ("11", "Asistente IA", "Escribí o dictá tu pedido y revisá el resumen antes de confirmar.", "ia_page"),
         )
         for index, (number, title, body, target) in enumerate(modules):
             card = self._module_card(title, body, "Abrir módulo", number)

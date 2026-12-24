@@ -6,6 +6,10 @@ Los cambios relevantes de SmartPost se documentan aquí. Desktop utiliza una ver
 
 ### Novedades
 
+- Asistente IA con dictado, lectura de fotos y un resumen para confirmar cada tarea. Permite preparar denuncias y mensajes por seller desde una instrucción.
+- Reportes nocturnos de Clover BI con visor de QR, cambios por lote y exportación de efectividad por zona para FLEX.
+- Búsqueda de códigos de cuatro dígitos por guía agente o remito.
+
 - Generación de reportes y visitas sin Microsoft Excel ni conexión durante la conversión.
 - Exportaciones organizadas por fecha y tanda, con resultados de prueba conservados.
 - Actualizaciones en segundo plano con aviso, barra de progreso y opción de reiniciar ahora o más tarde.

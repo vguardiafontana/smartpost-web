@@ -17,6 +17,18 @@ from app.nocturnos import service as night
 from app.nocturnos.reports import produce, group_name
 
 
+async def panel_counts(start, end, service, credentials=None, *, session):
+    door, route = await night.clover(start, end, service, credentials, session=session)
+    flex_door = door
+    if service != "flex":
+        try:
+            flex_door, _ = await night.clover(start, end, "flex", session=session)
+        except Exception:
+            # Conservar los contadores elegidos sin habilitar un cierre sin verificar.
+            flex_door = None
+    return door, route, flex_door
+
+
 class Task(QThread):
     progress = Signal(str)
 
@@ -197,14 +209,14 @@ class NocturnosPage(QScrollArea):
         self.state = combo([("En la puerta", [night.DOOR]), ("En ruta", [night.ROUTE]),
                             ("Ambos", [night.DOOR, night.ROUTE])])
         self.start, self.end = calendar(), calendar(1)
-        self.export21 = button("Enviar reporte de las 21", lambda: self.export(21, send=True), True)
+        self.export21 = button("Enviar 21 · FLEX", lambda: self.export(21, "flex", send=True), True)
         self.export23 = button("Enviar 23 · FLEX", lambda: self.export(23, "flex", send=True), True)
         self.export_sd = button("Enviar Same Day", lambda: self.export(23, "ecommerce", send=True), True)
         self.local = QPushButton("Exportar sin enviar")
         self.local.setStyleSheet("QPushButton {font-size:12px; padding:6px 22px 6px 10px;}")
         menu = QMenu(self.local)
-        self.local21 = menu.addAction("21 h · Efectividad por zona")
-        self.local21.triggered.connect(lambda: self.export(21))
+        self.local21 = menu.addAction("21 h · Efectividad por zona · FLEX")
+        self.local21.triggered.connect(lambda: self.export(21, "flex"))
         menu.addAction("23 h · FLEX + En ruta").triggered.connect(lambda: self.export(23, "flex"))
         menu.addAction("Same Day + En ruta").triggered.connect(lambda: self.export(23, "ecommerce"))
         self.local.setMenu(menu)
@@ -281,11 +293,14 @@ class NocturnosPage(QScrollArea):
         self.metrics.setText("Clover BI     ·     En la puerta   —          En ruta   —")
 
     def show_metrics(self, result):
-        door, route = result
-        self.export21.setEnabled(door == 0)
-        self.local21.setEnabled(door == 0)
-        self.export21.setToolTip("Disponible cuando no quedan pedidos en la puerta.")
-        self.metrics.setText(f"Clover BI     ·     En la puerta   {door}          En ruta   {route}")
+        door, route, flex_door = result
+        self.export21.setEnabled(flex_door == 0)
+        self.local21.setEnabled(flex_door == 0)
+        self.export21.setToolTip("Disponible cuando no quedan pedidos FLEX en la puerta.")
+        text = f"Clover BI     ·     En la puerta   {door}          En ruta   {route}"
+        if self.service.currentData() != "flex":
+            text += f"     ·     FLEX en la puerta   {flex_door if flex_door is not None else '—'}"
+        self.metrics.setText(text)
 
     def reset(self):
         self.rows, self.index = [], []
@@ -345,7 +360,7 @@ class NocturnosPage(QScrollArea):
         if credentials:
             self.clear_metrics()
         self.polling = True
-        task = Task(self, "counts", partial(night.clover, *self.filters(), credentials or None,
+        task = Task(self, "counts", partial(panel_counts, *self.filters(), credentials or None,
                                             session=self.session))
         task.version = self.revision
         task.manual = not automatic

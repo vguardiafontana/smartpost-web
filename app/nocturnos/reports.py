@@ -234,6 +234,7 @@ async def produce(cfg, hour, start, end, service, session, *, send=False):
         raise NightError(f"Completá el grupo de las {hour} en Configuración → WhatsApp.")
     captures = []
     if hour == 21:
+        service = "flex"
         path = await export_report(start, end, service, session)
     elif hour == 23 and service in ("flex", "ecommerce"):
         path = await download_clients(start, end, service, captures=captures)

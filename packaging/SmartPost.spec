@@ -27,6 +27,7 @@ browser_manifest = ROOT / 'build' / 'browser-components.json'
 browser_manifest.write_text(json.dumps(components), encoding='utf-8')
 
 datas = [
+    (str(ROOT / "app" / "ia" / "ocr.ps1"), "app/ia"),
     (str(ROOT / "build" / "desktop-version.txt"), "."),
     (str(ROOT / "assets" / "TEMPLATE_REPORTE.xlsx"), "assets"),
     (str(ROOT / "assets" / "REGLAS_REPORTES.md"), "assets"),
