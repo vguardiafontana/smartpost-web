@@ -3,6 +3,19 @@ from pathlib import Path
 import yaml
 
 
+def test_release_notes_match_the_installer_base_version():
+    import re
+
+    installer = Path("packaging/SmartPost.iss").read_text(encoding="utf-8")
+    base = re.search(r'#define MyAppVersion "(\d+\.\d+\.\d+)"', installer).group(1)
+    source = Path("CHANGELOG.md").read_text(encoding="utf-8")
+    entries = re.split(r"^## ", source, flags=re.M)[1:]
+    assert entries and entries[0].startswith(base + " "), (
+        f"El primer título de versión en CHANGELOG.md debe empezar con '## {base} '."
+    )
+    assert entries[0].partition("\n")[2].strip(), "Faltan las notas de publicación."
+
+
 def test_desktop_pushes_publish_only_after_installer_validation():
     workflow = yaml.load(Path('.github/workflows/build-installer.yml').read_text(encoding='utf-8'), Loader=yaml.BaseLoader)
     assert workflow['on']['push']['branches'] == ['main']
