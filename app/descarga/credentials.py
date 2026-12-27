@@ -12,12 +12,18 @@ ENV_USER = "SMARTPOST_EPRESIS_USER"
 ENV_PASSWORD = "SMARTPOST_EPRESIS_PASSWORD"
 
 
+# Sólo se instala durante la vida del servidor web. Desktop sigue usando Windows.
+web_provider = None
+
+
 def get_credentials() -> tuple[str | None, str | None]:
     """Obtiene credenciales de Epresis de forma portable.
 
     En servidor/cloud se inyectan como secretos de entorno. En Windows, si esas
     variables no existen, se conserva el keyring actual sin cambiar el flujo.
     """
+    if web_provider is not None:
+        return web_provider.current()[:2]
     env_user = (os.environ.get(ENV_USER) or "").strip()
     env_password = os.environ.get(ENV_PASSWORD) or ""
     if env_user and env_password:

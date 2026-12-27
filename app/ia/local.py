@@ -59,7 +59,7 @@ class Recorder:
             raise
 
 
-def read_photo(path):
+def photo_parts(path):
     with Image.open(path) as original:
         img = ImageOps.exif_transpose(original).convert("RGB")
     codes = []
@@ -79,7 +79,6 @@ def read_photo(path):
                     continue
             if text and text.isdigit() and text not in codes:
                 codes.append(text)
-    lines = ["Código leído: " + s for s in codes]
     with tempfile.TemporaryDirectory() as temp:
         for n, variant in enumerate((gray, sharp)):
             variant.save(Path(temp) / f"{n}.png")
@@ -90,10 +89,16 @@ def read_photo(path):
                            "__FOLDER__", temp.replace("'", "''"))], 40)
             results = json.loads(out)
             texts = list(dict.fromkeys(t.strip() for t in results if t.strip()))
-            if not texts:
-                lines.append("No se distinguió texto. Probá con un recorte más nítido.")
-            for i, value in enumerate(texts):
-                lines.append(("Segunda lectura distinta, verificá los números:" if i else "Texto a revisar:") + "\n" + value)
+            return codes, texts, ""
         except (ValueError, OSError, subprocess.TimeoutExpired):
-            lines.append("No pude leer el texto. Revisá el reconocimiento de texto en Idiomas de Windows.")
+            return codes, [], "No pude leer el texto. Revisá el reconocimiento de texto en Idiomas de Windows."
+
+
+def read_photo(path):
+    codes, texts, warning = photo_parts(path)
+    lines = ["Código leído: " + s for s in codes]
+    if not texts:
+        lines.append(warning or "No se distinguió texto. Probá con un recorte más nítido.")
+    for i, value in enumerate(texts):
+        lines.append(("Segunda lectura distinta, verificá los números:" if i else "Texto a revisar:") + "\n" + value)
     return "\n\n".join(lines)

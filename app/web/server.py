@@ -23,6 +23,8 @@ from app.busqueda_guias.service import search_shipments, extract_identifiers as 
 from app.core.config import load_config, resolve_path
 from app.core.dates import operation_date
 from app.core.logging import setup_logging
+from app.descarga import credentials
+from app.web.epresis_settings import WebCredentials, check_login
 from app.web.jobs import JobManager
 from app.web.report_jobs import ReportJobManager
 from app.web.visit_photo_jobs import VisitPhotoJobs
@@ -159,8 +161,12 @@ def create_app(
         from app.web.etiquetas_jobs import LabelJobs
         label_manager = LabelJobs(operation_lock)
 
+    access = WebCredentials(security.session_secret)
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        previous = credentials.web_provider
+        credentials.web_provider = access
         manager.start()
         report_manager.start()
         try:
@@ -168,6 +174,7 @@ def create_app(
         finally:
             report_manager.stop()
             manager.stop()
+            credentials.web_provider = previous
 
     app = FastAPI(title="SmartPost Web", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -213,6 +220,54 @@ def create_app(
     async def session_status(smartpost_session: str | None = Cookie(default=None, alias=COOKIE_NAME)) -> dict[str, Any]:
         require_auth(smartpost_session)
         return {"authenticated": True, "today": operation_date().isoformat()}
+
+    @app.get("/api/settings/epresis")
+    def epresis_status(response: Response, smartpost_session: str | None = Cookie(default=None, alias=COOKIE_NAME)):
+        require_auth(smartpost_session)
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            user, password, _ = access.current()
+        except RuntimeError:
+            raise HTTPException(503, "No pude leer el acceso a Epresis. Volvé a intentar.") from None
+        return {"user": user, "configured": bool(user and password)}
+
+    @app.post("/api/settings/epresis")
+    async def update_epresis(request: Request, response: Response,
+                             smartpost_session: str | None = Cookie(default=None, alias=COOKIE_NAME)):
+        require_auth(smartpost_session)
+        response.headers["Cache-Control"] = "no-store"
+        if (request.headers.get("content-type", "").split(";")[0].strip() != "application/json"
+                or request.headers.get("sec-fetch-site", "same-origin") != "same-origin"):
+            raise HTTPException(403, "Abrí Configuración desde SmartPost.")
+        # Evitar que errores de validación de FastAPI devuelvan la clave escrita.
+        try:
+            body = await request.json()
+            user = body["user"].strip()
+            password = body["password"]
+            if not user or len(user) > 254 or not isinstance(password, str) or len(password) > 512:
+                raise ValueError
+        except (TypeError, ValueError, KeyError, AttributeError):
+            raise HTTPException(400, "Revisá el usuario y la contraseña.") from None
+        if not operation_lock.acquire(blocking=False):
+            raise HTTPException(409, "Epresis está ocupado. Esperá a que termine la tarea y volvé a intentar.")
+        try:
+            if not password:
+                old_user, old_password, _ = await asyncio.to_thread(access.current)
+                if user != old_user or not old_password:
+                    raise HTTPException(400, "Ingresá la contraseña del usuario que elegiste.")
+                return {"ok": True}
+            try:
+                await check_login(user, password)
+            except Exception:
+                raise HTTPException(422, "No pude iniciar sesión en Epresis. Revisá los datos y la conexión. Conservé el acceso anterior.") from None
+            await asyncio.to_thread(access.save, user, password)
+            return {"ok": True}
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(503, "No pude guardar el acceso. Volvé a intentar.") from None
+        finally:
+            operation_lock.release()
 
     @app.post("/api/auth/login")
     async def login(body: LoginBody, request: Request, response: Response) -> dict[str, bool]:

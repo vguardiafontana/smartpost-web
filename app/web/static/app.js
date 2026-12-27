@@ -9,11 +9,56 @@ async function api(path,options={}){
   return data;
 }
 function toast(msg){$('toast').textContent=msg;$('toast').classList.remove('hidden');setTimeout(()=>$('toast').classList.add('hidden'),2600)}
-function showLogin(){$('workspaceNav').classList.add('hidden');document.body.classList.remove('authenticated');$('loginView').classList.remove('hidden');$('appView').classList.add('hidden');$('logoutBtn').classList.add('hidden');$('pageTitle').textContent='SmartPost'}
+function showLogin(){resetEpresis();$('workspaceNav').classList.add('hidden');document.body.classList.remove('authenticated');$('loginView').classList.remove('hidden');$('appView').classList.add('hidden');$('logoutBtn').classList.add('hidden');$('pageTitle').textContent='SmartPost'}
 function showApp(){$('workspaceNav').classList.remove('hidden');document.body.classList.add('authenticated');$('loginView').classList.add('hidden');$('appView').classList.remove('hidden');$('logoutBtn').classList.remove('hidden')}
-function step(name){document.querySelectorAll('[data-step]').forEach(b=>{const active=b.dataset.step===name||(name==='jobStep'&&b.dataset.step==='composeStep');b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});['homeStep','composeStep','jobStep','searchStep','reportsStep','visitPhotosStep','driverMessagesStep','denunciasStep','etiquetasStep'].forEach(id=>$(id).classList.toggle('hidden',id!==name));$('pageTitle').textContent=name==='composeStep'||name==='jobStep'?'Cambio de estado v2':name==='searchStep'?'Búsqueda de guías':name==='reportsStep'?'Reportes y Visitas':name==='visitPhotosStep'?'Visitas sin foto':name==='driverMessagesStep'?'Mensajes a choferes':name==='denunciasStep'?'Denuncias':name==='etiquetasStep'?'Creación de etiquetas':'SmartPost'}
+function step(name){document.querySelectorAll('[data-step]').forEach(b=>{const active=b.dataset.step===name||(name==='jobStep'&&b.dataset.step==='composeStep');b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});['homeStep','composeStep','jobStep','searchStep','reportsStep','visitPhotosStep','driverMessagesStep','denunciasStep','etiquetasStep','settingsStep'].forEach(id=>$(id).classList.toggle('hidden',id!==name));$('pageTitle').textContent=name==='composeStep'||name==='jobStep'?'Cambio de estado v2':name==='searchStep'?'Búsqueda de guías':name==='reportsStep'?'Reportes y Visitas':name==='visitPhotosStep'?'Visitas sin foto':name==='driverMessagesStep'?'Mensajes a choferes':name==='denunciasStep'?'Denuncias':name==='etiquetasStep'?'Creación de etiquetas':name==='settingsStep'?'Configuración':'SmartPost';if(name==='settingsStep')loadEpresis();else if(typeof resetEpresis==='function')resetEpresis()}
 function esc(v){return String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]))}
 function safeUrl(v){const s=String(v||'');return /^https:\/\//i.test(s)?s:''}
+
+let epresisVersion=0;
+function resetEpresis(){
+  epresisVersion++;
+  $('epresisForm').reset();
+  $('epresisStatus').textContent='';
+  $('saveEpresis').disabled=true;
+}
+async function loadEpresis(){
+  resetEpresis();
+  const version=epresisVersion;
+  const user=$('epresisUser'), password=$('epresisPassword'), status=$('epresisStatus');
+  user.disabled=password.disabled=true;
+  status.textContent='Consultando la configuración…';
+  try{
+    const saved=await api('/api/settings/epresis',{cache:'no-store'});
+    if(version!==epresisVersion)return;
+    user.value=saved.user;
+    password.value='';
+    status.textContent=saved.configured?'Ya hay una clave guardada. Dejá el campo vacío para conservarla.':'Ingresá los datos de Epresis para iniciar sesión automáticamente.';
+    user.disabled=password.disabled=$('saveEpresis').disabled=false;
+  }catch(err){
+    if(version===epresisVersion)status.textContent=err.message;
+  }
+}
+$('epresisForm').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const button=$('saveEpresis'), user=$('epresisUser'), password=$('epresisPassword'), status=$('epresisStatus');
+  if(button.disabled)return;
+  const version=epresisVersion, changed=Boolean(password.value);
+  button.disabled=user.disabled=password.disabled=true;
+  status.textContent='Verificando el acceso a Epresis…';
+  try{
+    await api('/api/settings/epresis',{method:'POST',body:JSON.stringify({user:user.value.trim(),password:password.value})});
+    if(version!==epresisVersion)return;
+    status.textContent=changed?'Acceso verificado y guardado. Ya podés usar Epresis.':'Conservé la contraseña guardada.';
+  }catch(err){
+    if(version===epresisVersion)status.textContent=err.message;
+  }finally{
+    if(version===epresisVersion){
+      password.value='';
+      button.disabled=user.disabled=password.disabled=false;
+    }
+  }
+});
 
 async function init(){
   if('serviceWorker' in navigator){navigator.serviceWorker.register('/static/sw.js').catch(()=>{})}

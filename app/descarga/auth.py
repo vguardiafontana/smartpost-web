@@ -43,11 +43,11 @@ async def _goto_checked(page: Page, url: str, settings: dict):
     return response
 
 
-async def perform_login(page: Page, settings: dict, logger) -> None:
-    user, password = get_credentials()
+async def perform_login(page: Page, settings: dict, logger, *, credentials=None) -> None:
+    user, password = credentials or get_credentials()
     if not user or not password:
         raise RuntimeError(
-            "No hay credenciales guardadas. Ejecutá CONFIGURAR_CREDENCIALES.bat una vez."
+            "Falta el acceso a Epresis. Guardá tu usuario y contraseña en Configuración."
         )
 
     login_url = settings.get("login_url") or settings["base_url"]

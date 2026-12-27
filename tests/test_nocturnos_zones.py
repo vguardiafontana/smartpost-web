@@ -27,7 +27,9 @@ class ZoneBatch(TestCase):
     def test_order_and_group(self):
         cfg={"nocturnos":{"grupo_21":"A","grupo_23":"B"},"whatsapp":{}}
         folder=Path("2026-12-22/ejemplo")
-        for service,pages,caption in [("flex",5,"% final"),("ecommerce",7,"Same Day")]:
+        cases = [(service, pages, caption) for service, caption in (("flex", "% final"), ("ecommerce", "Same Day"))
+                 for pages in (0, 1, 5)]
+        for service,pages,caption in cases:
             paths=[folder/f"{i}.png" for i in range(pages+1)]
             with patch.object(r,"operacion") as op, patch.object(r,"StateDB"), patch.object(r,"resolve_path"), \
                  patch.object(r,"enviar_documento",new=AsyncMock(return_value={"status":"sent"})) as dispatch:
@@ -35,7 +37,8 @@ class ZoneBatch(TestCase):
                 asyncio.run(r.send_photo(cfg,23,paths[0],service=service,captures=paths[1:]))
                 args=[call.args for call in dispatch.await_args_list]
                 self.assertEqual([a[1] for a in args],paths)
-                self.assertEqual([a[-1] for a in args],[caption]+[""]*pages)
+                expected = [caption] + (["En ruta"] + [""] * (pages - 1) if pages else [])
+                self.assertEqual([a[-1] for a in args], expected)
                 self.assertEqual({a[3] for a in args},{"B"})
                 dispatch.return_value={"status":"unconfirmed"}
                 dispatch.reset_mock()

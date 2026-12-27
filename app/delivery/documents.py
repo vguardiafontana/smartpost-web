@@ -3,6 +3,7 @@ import time
 import uuid
 from pathlib import Path
 
+from app.core.state import RecentDispatch
 from app.core.utils import sha256_file
 from app.delivery.baileys_engine import WhatsAppError, detalle
 from app.delivery.gateway import esperar_turno, recordar_despacho
@@ -57,6 +58,10 @@ async def enviar_documento(wa, path, seller, group, role, auto_send, screenshots
         result = await wa.enviar_archivo(
             dest, path, nombre=path.name, mime=mime, texto=text, id_envio=send_id, antes_de_enviar=register,
         )
+    except RecentDispatch as prior:
+        if prior.args[0] == "sent":
+            return {**base, "status": "already_sent"}
+        return {**base, "status": "unconfirmed", "reason": "Ya hay un envío reciente. Revisá el grupo antes de repetir."}
     except Exception:
         if not registered:
             raise

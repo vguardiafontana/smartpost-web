@@ -2,6 +2,13 @@
 
 Los cambios relevantes de SmartPost se documentan aquí. Desktop utiliza una versión base de tres componentes y un número de compilación adicional. El detalle de las versiones anteriores se conserva en [GitHub Releases](https://github.com/vguardiafontana/smartpost-web/releases).
 
+## Últimas mejoras
+
+- La web permite verificar y guardar el acceso a Epresis desde Configuración. La contraseña queda cifrada y se usa en los próximos inicios de sesión del servidor.
+- El reporte de las 21 se envía como foto. Se evita repetir el mismo cierre al regenerarlo en los dos minutos siguientes.
+- Las capturas en ruta muestran la zona y llevan el mensaje «En ruta» en la primera imagen.
+- El asistente conserva el contexto de las consultas, presenta los pedidos en tablas y permite pedir otros formatos sin repetir la búsqueda.
+
 ## 3.1.0 — 2026-12-15
 
 ### Novedades

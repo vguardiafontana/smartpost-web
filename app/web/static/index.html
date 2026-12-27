@@ -28,6 +28,7 @@
         <button data-step="etiquetasStep" class="nav-button"><span aria-hidden="true">▣</span><span>Creación de etiquetas</span></button>
         <button data-step="reportsStep" class="nav-button"><span aria-hidden="true">▤</span><span>Reportes y Visitas</span></button>
         <button data-step="visitPhotosStep" class="nav-button"><span aria-hidden="true">▧</span><span>Visitas sin foto</span></button>
+        <button data-step="settingsStep" class="nav-button"><span aria-hidden="true">⚙</span><span>Configuración</span></button>
       </nav>
       <div class="nav-footer"><span class="connection-dot"></span> Acceso privado<span class="nav-footnote">SMARTPOST WEB</span></div>
     </div>
@@ -67,6 +68,29 @@
           <button id="openDenunciasBtn" class="module-btn"><span class="module-number">06 / DENUNCIAS <span aria-hidden="true">▤</span></span><strong>Denuncias</strong><span>Prepará los datos para copiar en la denuncia.</span><span class="module-open">Abrir módulo <span aria-hidden="true">→</span></span></button>
           <button id="openEtiquetasBtn" class="module-btn"><span class="module-number">07 / ETIQUETAS <span aria-hidden="true">▣</span></span><strong>Creación de etiquetas</strong><span>Creá guías y descargá sus etiquetas.</span><span class="module-open">Abrir módulo <span aria-hidden="true">→</span></span></button>
         </div>
+        <button class="ghost full" data-step="settingsStep">⚙ Configuración de Epresis</button>
+      </div>
+
+      <div id="settingsStep" class="stack hidden">
+        <button class="back-link" data-home>← Inicio</button>
+        <section class="card stack">
+          <div>
+            <h2>Acceso a Epresis</h2>
+            <p class="muted">Esta cuenta se usa en todos los dispositivos que entran a SmartPost Web. La app de escritorio conserva su propia configuración.</p>
+          </div>
+          <form id="epresisForm" class="stack" method="post">
+            <div>
+              <label for="epresisUser">Usuario de Epresis</label>
+              <input id="epresisUser" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="254" required>
+            </div>
+            <div>
+              <label for="epresisPassword">Contraseña</label>
+              <input id="epresisPassword" type="password" maxlength="512" autocomplete="new-password" placeholder="Nueva contraseña">
+            </div>
+            <div id="epresisStatus" class="muted" role="status" aria-live="polite"></div>
+            <button class="primary full" type="submit" id="saveEpresis" disabled>Verificar y guardar</button>
+          </form>
+        </section>
       </div>
 
       <div id="denunciasStep" class="stack hidden">
@@ -250,6 +274,6 @@
 
     <div id="toast" class="toast hidden"></div>
   </main>
-  <script src="/static/app.js?v=fechas-guias-v1" defer></script>
+  <script src="/static/app.js?v=epresis-v1" defer></script>
 </body>
 </html>

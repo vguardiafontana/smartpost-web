@@ -46,3 +46,31 @@ class NightPhotos(TestCase):
              patch.object(r,"render_png",return_value=Path("foto.png")), patch.object(r,"export_report") as daytime:
             asyncio.run(r.produce({},23,None,None,"flex",{}))
             daytime.assert_not_called()
+
+    def test_clients_range_filename_is_not_the_filter(self):
+        data = {"columnas": [{"estado_id":39,"estado_nombre":"ENTREGADA"},
+                             {"estado_id":70,"estado_nombre":"EN RUTA PARA SU ENTREGA"}],
+                "filas": [{"cliente_nombre":"Uno","estados":{"39":3,"70":1},"total":4},
+                          {"cliente_nombre":"Dos","estados":{"39":4},"total":4}]}
+        book = Workbook()
+        sheet = book.active
+        sheet.title = "Estados por Cliente"
+        sheet.append(["% Efectividad", "Brecha 97%", "Cliente", "ENTREGADA", "EN RUTA PARA SU ENTREGA", "Total"])
+        sheet.append([None, None, "Dos", 4, 0, 4])
+        sheet.append([None, None, "Uno", 3, 1, 4])
+        sheet.append([None, None, "TOTAL", 7, 1, 8])
+        for service in ("flex","ecommerce"):
+            name = f"estados_cliente_{service}_2026-12-24_2100.xlsx"
+            self.assertIs(r._verify_clients(book, data, service, name), sheet)
+        with self.assertRaises(r.NightError):
+            r._verify_clients(book, data, "flex", name)
+        for cell, wrong in [("C2","Otro"),("D4",8),("E1","ARRIBADO")]:
+            original = sheet[cell].value
+            sheet[cell].value = wrong
+            with self.assertRaises(r.NightError):
+                r._verify_clients(book, data, "ecommerce", name)
+            sheet[cell].value = original
+        # Los mismos clientes y totales no alcanzan si cambiaron los estados.
+        sheet["C2"], sheet["C3"] = "Uno", "Dos"
+        with self.assertRaises(r.NightError):
+            r._verify_clients(book, data, "ecommerce", name)

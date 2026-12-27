@@ -106,7 +106,7 @@ class LabelViewer(QDialog):
         self.kind = combo(KINDS)
         self.kind.setCurrentIndex(owner.kind.currentIndex())
         self.search = QLineEdit(owner.query.text())
-        self.search.setPlaceholderText("Buscá por dirección, guía, remito o destinatario")
+        self.search.setPlaceholderText("Buscá por dirección, guía, remito, seller o destinatario")
         self.search.setClearButtonEnabled(True)
         filters = QHBoxLayout()
         filters.addWidget(self.kind)
@@ -245,7 +245,7 @@ class NocturnosPage(QScrollArea):
         line(top, self.metrics, button("Consultar Clover", self.counts))
         self.kind = combo(KINDS)
         self.query = QLineEdit()
-        self.query.setPlaceholderText("Dirección, guía, remito, destinatario…")
+        self.query.setPlaceholderText("Dirección, guía, remito, seller, destinatario…")
         self.query.setClearButtonEnabled(True)
         self.view = button("Ver etiquetas", self.preview, True)
         self.copy = button("Copiar guías", self.copy_visible)
@@ -256,7 +256,7 @@ class NocturnosPage(QScrollArea):
         self.summary = QLabel()
         layout.addWidget(self.summary)
         self.table = QTableWidget(0, 7)
-        self.table.setHorizontalHeaderLabels(["Guía", "Remito", "Dirección", "Estado", "QR", "Nuevo estado", "Resultado"])
+        self.table.setHorizontalHeaderLabels(["Guía", "Remito", "Seller", "Dirección", "Estado", "QR", "Nuevo estado"])
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.verticalHeader().hide()
@@ -265,7 +265,7 @@ class NocturnosPage(QScrollArea):
         self.table.setAlternatingRowColors(True)
         self.table.setMinimumHeight(165)
         self.table.cellDoubleClicked.connect(lambda i, col: self.preview(i))
-        for i, width in enumerate([90, 128, 180, 105, 105, 167, 112]):
+        for i, width in enumerate([90, 122, 155, 174, 105, 105, 167]):
             self.table.setColumnWidth(i, width)
         layout.addWidget(self.table, 1)
         self.bulk = combo(OPTIONS)
@@ -457,28 +457,29 @@ class NocturnosPage(QScrollArea):
                     ok += 1
                     row.state = row.target
                     row.detail = "Confirmado"
-                    self.table.item(i, 3).setText(night.TARGETS[row.target])
+                    self.table.item(i, 4).setText(night.TARGETS[row.target])
                 else:
                     row.detail = item.get("change_message") or item.get("message") or "Sin confirmar"
-                self.result_cell(i)
+                self.update_detail(i)
             self.notice.setText(f"Confirmados {ok} de {len(self.pending)}. Volvé a consultar para actualizar los totales.")
 
-    def result_cell(self, i):
-        text = self.rows[i].detail
-        self.table.item(i, 6).setText(text)
-        self.table.item(i, 6).setToolTip(text)
+    def update_detail(self, i):
+        row = self.rows[i]
+        cell = self.table.item(i, 4 if row.submitted else 5)
+        cell.setToolTip("\n".join(filter(None, (cell.text(), row.detail))))
 
     def populate(self):
         self.index = []
         self.table.setRowCount(len(self.rows))
         for i, row in enumerate(self.rows):
-            self.index.append(normalize_text(" ".join([row.guide, row.receipt, row.agent, row.customer,
+            self.index.append(normalize_text(" ".join([row.guide, row.receipt, row.agent, row.customer, row.seller,
                                                         row.address, row.label_text, row.service])))
-            for j, text in enumerate((row.guide, row.receipt, row.address, night.STATES.get(row.state, night.TARGETS.get(row.state, "—")), row.kind,
-                                      "", row.detail)):
+            state = night.STATES.get(row.state, night.TARGETS.get(row.state, "—"))
+            for j, text in enumerate((row.guide, row.receipt, row.seller or "—", row.address, state, row.kind, "")):
                 cell = QTableWidgetItem(text)
                 cell.setToolTip(text)
                 self.table.setItem(i, j, cell)
+            self.update_detail(i)
             widget = StateCombo()
             for name, value in OPTIONS:
                 if row.state != value:
@@ -486,11 +487,11 @@ class NocturnosPage(QScrollArea):
             widget.setCurrentIndex(widget.findData(row.target) if row.target else 0)
             widget.setEnabled(row.editable())
             widget.currentIndexChanged.connect(partial(self.changed, i))
-            self.table.setCellWidget(i, 5, widget)
+            self.table.setCellWidget(i, 6, widget)
         self.refresh()
 
     def changed(self, i, index):
-        self.rows[i].target = self.table.cellWidget(i, 5).itemData(index)
+        self.rows[i].target = self.table.cellWidget(i, 6).itemData(index)
         self.refresh()
 
     def matches(self, kind, query):
@@ -522,7 +523,7 @@ class NocturnosPage(QScrollArea):
         if not row.editable():
             return
         row.target = None if target == row.state else target
-        widget = self.table.cellWidget(i, 5)
+        widget = self.table.cellWidget(i, 6)
         widget.blockSignals(True)
         widget.setCurrentIndex(widget.findData(row.target) if row.target else 0)
         widget.blockSignals(False)
@@ -562,7 +563,7 @@ class NocturnosPage(QScrollArea):
         for i in indices:
             self.rows[i].submitted = True
             self.rows[i].detail = "Sin confirmar"
-            self.result_cell(i)
-            self.table.cellWidget(i, 5).setEnabled(False)
+            self.update_detail(i)
+            self.table.cellWidget(i, 6).setEnabled(False)
         self.refresh()
         self.run_task("apply", partial(night.apply_changes, chosen))

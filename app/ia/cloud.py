@@ -57,10 +57,17 @@ def post(path, data, mime, provider="groq"):
         raise ValueError("No pude conectar con la IA. Revisá internet.") from None
 
 
-def chat(content, model=MODEL):
+def chat(content, model=MODEL, *, schema=None, effort="medium"):
     payload = {"model":model, "messages":[{"role":"user","content":content}]}
-    if model == "openai/gpt-oss-120b":
-        payload["reasoning_effort"] = "high"
+    if model in ("openai/gpt-oss-120b", "openai/gpt-oss-20b"):
+        payload["reasoning_effort"] = effort
+        if schema:
+            payload["response_format"] = {"type":"json_schema", "json_schema":{
+                "name":"smartpost", "strict":True, "schema":schema}}
+    elif schema:
+        payload["response_format"] = {"type":"json_object"}
+    if isinstance(content, str):
+        payload["max_completion_tokens"] = 1536 if schema else (3072 if effort=="high" else 2048)
     resp = post("chat/completions", json.dumps(payload).encode(), "application/json")
     choice = resp["choices"][0]
     text = choice["message"]["content"]
@@ -69,11 +76,11 @@ def chat(content, model=MODEL):
     return text.strip()
 
 
-def command(prompt, gemini=False, groq=True):
+def command(prompt, gemini=False, groq=True, *, schema=None, effort="medium"):
     if groq and configured():
         for model in ("openai/gpt-oss-120b", MODEL, "openai/gpt-oss-20b"):
             try:
-                return chat(prompt,model), model.split("/")[-1]
+                return chat(prompt,model,schema=schema,effort=effort), model.split("/")[-1]
             except Unavailable:
                 continue
     if gemini and configured("gemini"):

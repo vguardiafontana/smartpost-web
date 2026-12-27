@@ -90,6 +90,7 @@ class Order:
     day: date | None = None
     target: int | None = None
     submitted: bool = False
+    seller: str = ""
 
     def editable(self):
         return self.kind in (FLEX, ECOM) and not self.submitted
@@ -103,6 +104,19 @@ TARGETS = {POD: "POD entregada", 117: "Reprogramación", 127: "Primera visita", 
 ALL = "flex,ecommerce,ecommerce2448"
 SERVICES = {"flex": "FLEX", "ecommerce": "SM", "ecommerce2448": "24-48"}
 SERVICE_IDS = {"flex": "10", "ecommerce": "8"}
+
+
+def seller_name(row):
+    client = row.get("cliente")
+    data = client if isinstance(client, dict) else {}
+    flex = row.get("dato_flex")
+    for name in (data.get("empresa"), data.get("nombre_fantasia"), client,
+                 row.get("cliente_nombre"), row.get("empresa_cliente"), row.get("cliente_empresa"),
+                 row.get("clienteEmpresa"), row.get("nombreCliente"), row.get("seller"),
+                 flex.get("tienda") if isinstance(flex, dict) else None, row.get("empresa")):
+        if isinstance(name, str) and name.strip() not in ("", "-", "—"):
+            return name.strip()
+    return ""
 
 
 async def orders(api, start, end, service, states):
@@ -129,6 +143,7 @@ async def orders(api, start, end, service, states):
                                                     ("comprador_calle", "comprador_altura"))
             result[guide] = Order(guide, str(row.get("remito") or "").strip(), state,
                                   address=str(address).strip(), service=code, day=day,
+                                  seller=seller_name(row),
                                   agent=str(row.get("guia_agente") or ""),
                                   customer=str(row.get("comprador_apellido_nombre") or ""))
         if not data.get("has_more") and len(seen) >= int(data["total"]):

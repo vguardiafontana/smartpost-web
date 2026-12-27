@@ -43,14 +43,23 @@ class Nocturnos(unittest.TestCase):
         from app.descarga.epresis_api import EpresisAPI
         api = EpresisAPI(None, {"base_url":"https://example.test","filter_path":"filter"}, "", None)
         row=dict(id=100, remito="R", codigo_estado="RC", servicio_codigo="SM", domicilio="Calle 123",
+                 cliente="Tienda de prueba", comprador_apellido_nombre="Persona de prueba",
                  fecha_ingreso_planta="23/12/2026 01:00")
         api._post_pairs=AsyncMock(return_value={"total":1,"rows":[row]})
         results=asyncio.run(n.orders(api,date(2026,12,22),date(2026,12,23),"ecommerce",[204,70]))
         self.assertEqual(results["100"].address, "Calle 123")
+        self.assertEqual(results["100"].seller, "Tienda de prueba")
+        self.assertEqual(results["100"].customer, "Persona de prueba")
         pairs=api._post_pairs.await_args.args[1]
         self.assertEqual(dict(pairs)["fecha_ingreso_planta"], "22/12/2026 - 23/12/2026")
         self.assertEqual(dict(pairs)["servicio_id"], "8")
         self.assertEqual([v for k,v in pairs if k=="estados_id[]"],["204","70"])
+
+    def test_seller(self):
+        self.assertEqual(n.seller_name({"cliente":{"empresa":"Tienda Uno"}}), "Tienda Uno")
+        self.assertEqual(n.seller_name({"cliente":{"nombre_fantasia":"Tienda Dos"}}), "Tienda Dos")
+        self.assertEqual(n.seller_name({"cliente":"-", "cliente_nombre":"Tienda Tres"}), "Tienda Tres")
+        self.assertEqual(n.seller_name({"comprador_apellido_nombre":"Destinatario"}), "")
 
     def test_stale_orders(self):
         row = dict(id=10, remito="X", codigo_estado="ATD", servicio_codigo="FLEX",

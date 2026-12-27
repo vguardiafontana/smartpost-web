@@ -5,6 +5,10 @@ from datetime import datetime
 from pathlib import Path
 
 
+class RecentDispatch(Exception):
+    """La misma operación ya quedó registrada en otra tanda."""
+
+
 class StateDB:
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -153,6 +157,18 @@ class StateDB:
     def begin_file_attempt(self, send_id, sha, group, name, seller, run_date, destination, at):
         now = datetime.now().astimezone().isoformat()
         with self.conn:
+            # Comprobar y reservar dentro de la misma transacción, incluso entre dos instancias.
+            if seller == "Reporte 21" and name.startswith("Reporte 21 ") and name.endswith(".png"):
+                self.conn.execute("BEGIN IMMEDIATE")
+                prior = self.conn.execute(
+                    "SELECT a.status FROM whatsapp_file_attempts a JOIN whatsapp_dispatch_times t "
+                    "ON a.id_envio=t.id_envio WHERE a.cuenta=? AND a.jid=? AND a.nombre=? AND a.seller=? "
+                    "AND a.status IN ('sending','unconfirmed','sent') AND t.dispatched_at_utc>=? "
+                    "ORDER BY t.dispatched_at_utc DESC LIMIT 1",
+                    (destination.cuenta, destination.id_opaco, name, seller, at - 120),
+                ).fetchone()
+                if prior:
+                    raise RecentDispatch(prior["status"])
             self.conn.execute("INSERT INTO whatsapp_pending_confirmation VALUES(?,?,?,?)",
                               (sha, group, seller, now))
             self.conn.execute(

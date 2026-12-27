@@ -19,7 +19,7 @@ from app.descarga.session import report_session
 from app.etiquetas.preparacion import direccion_etiqueta, altura_valida
 from app.etiquetas.service import crear_etiquetas
 from app.ia.planner import ACTIONS, REPORTS
-from app.ia import sellers, zones
+from app.ia import sellers, zones, insights
 from app.mensajes_choferes.service import initial_templates, prepare, send_batch
 from app.nocturnos.reports import produce, group_name, caption
 from app.nocturnos.service import clover
@@ -36,19 +36,21 @@ class Preview:
     created: float = field(default_factory=monotonic)
     used: bool = False
     suggestions: list = field(default_factory=list)
+    snapshot: insights.Snapshot | None = field(default=None, repr=False)
 
 
 def matches(row, opts):
     zone = norm(row.get("zona_destino") or row.get("zona") or "").removeprefix("ZONA ")
+    states = opts.get("sources") or ([opts["source"]] if opts["source"] else [])
     return (not opts.get("seller_id") or str(row.get("cliente_id"))==opts["seller_id"]) and (not opts["area"] or zone.split(" ")[0] == opts["area"]) and (
         not opts["city"] or norm(row.get("comprador_localidad") or "") == norm(opts["city"])) and (
         not opts["service"] or row.get("servicio_codigo") == opts["service"]) and (
-        not opts["source"] or row.get("codigo_estado") == STATE_BY_ID[opts["source"]].split(" - ")[0])
+        not states or insights.STATUS.get(row.get("codigo_estado")) in states)
 
 
 async def by_date(api, opts):
     day = opts["day"].strftime("%d/%m/%Y")
-    pairs = (api.make_visits_payload(day, [opts["source"]], False) if opts["source"]
+    pairs = (api.make_visits_payload(day, list(opts.get("sources") or [opts["source"]]), False) if opts["source"]
              else list(api.make_payload("", day, False).items()))
     found, seen = {}, set()
     while True:
@@ -136,7 +138,7 @@ async def preview(o):
         plan.options["caption"] = caption(cfg,hour,service)
         plan.items.append((desc,(hour,service)))
         return plan
-    if not any(o.get(k) for k in ("ids","city","area","source","seller")):
+    if not any(o.get(k) for k in ("ids","city","area","source","seller")) and not (action=="buscar" and (o.get("service") or o.get("all_today"))):
         raise ValueError("Indicá guías, seller, localidad, zona o estado actual para acotar la búsqueda.")
     if action == "estado" and (o["target"] not in STATE_BY_ID or o["source"] == o["target"]):
         raise ValueError("Indicá un estado nuevo distinto del actual.")
@@ -150,6 +152,8 @@ async def preview(o):
     if action == "zona" and not o.get("body","").strip():
         raise ValueError("Escribí el mensaje para el grupo de la zona.")
     found, details = await shipments(plan)
+    if action == "buscar":
+        plan.snapshot = insights.snapshot(found, details, o)
     if action == "zona":
         zones.add_messages(plan,found)
     elif action == "mensaje":

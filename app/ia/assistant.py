@@ -7,7 +7,7 @@ from uuid import uuid4
 from app.core.config import load_config, report_seller_configs
 from app.core.dates import operation_date
 from app.core.utils import normalize_text as norm
-from app.ia import actions, cloud, planner
+from app.ia import actions, cloud, planner, insights
 from app.ia.local import read_photo
 from app.reportes.desktop_sellers import apply_desktop_sellers
 from app.reportes.filter_reports import desktop_options, report_run_config
@@ -38,6 +38,10 @@ def date_for(text):
     return today
 
 
+class NotATask(ValueError):
+    """El pedido no corresponde a una operación de SmartPost."""
+
+
 def options(text,groq,gemini):
     if re.search(r"\b(?:NO|NUNCA)\s+(?:HAGAS|MANDES|ENVIES|CAMBIES|ARCHIVES|DESARCHIVES|GENERES|EJECUTES)\b",norm(text)):
         raise ValueError("No ejecuté nada. Escribí únicamente la tarea que sí querés hacer.")
@@ -49,9 +53,11 @@ def options(text,groq,gemini):
         note=o.get("note","")
         if note.startswith(("Hay una negación","Problema de entrega","Incluí","Falta el nombre")):
             raise ValueError(note)
-        raise ValueError("No pude identificar una tarea única. Probá «Prepará la denuncia de la guía 1234567».")
+        raise NotATask("No pude identificar una tarea única. Probá «Prepará la denuncia de la guía 1234567».")
     key=norm(text)
     o["day"]=date_for(text)
+    if a=="buscar":
+        o["all_today"]=bool(re.search(r"\b(?:HOY|AYER|ANTEAYER|TODOS LOS PEDIDOS|TODAS LAS GUIAS)\b",key) or (o.get("groups") and insights.SUBJECT.search(key)))
     o["qty"]=1
     o["send"]=bool(re.search(r"\b(?:ENVIA\w*|MANDA\w*|WHATS ?APP)\b",key)) and not re.search(
         r"\b(?:SIN (?:ENVIAR|MANDAR)|NO ENVIAR|SOLO EXPORT\w*|PRUEBA)\b",key)
@@ -115,7 +121,7 @@ async def prepare(text, groq=False, gemini=False, photo=None, share=False):
     a=o["action"]
     plan=actions.Preview(load_config(),o)
     if a=="buscar":
-        if not any(o.get(k) for k in ("ids","city","area","source","seller")):
+        if not any(o.get(k) for k in ("ids","city","area","source","seller","service","all_today")):
             raise ValueError("Incluí un pedido, seller, zona, localidad o estado en la instrucción.")
         if o["seller"]:
             async with actions.report_session(plan.cfg,actions.LOG,False) as browser:
@@ -128,10 +134,17 @@ async def prepare(text, groq=False, gemini=False, photo=None, share=False):
                     o["seller"]=o["choice"][1]
                 else:
                     o["choice"]=(o["seller_id"],o["seller"])
-        filters=[", ".join(o["ids"]),o["seller"],o["area"],o["city"],o["service"],actions.STATE_BY_ID.get(o["source"])]
-        desc="Buscar en Epresis · "+" · ".join(v for v in filters if v)
+        filters=[", ".join(o["ids"]),o["seller"],o["area"],o["city"],o["service"],*(actions.STATE_BY_ID[sid] for sid in o["sources"])]
+        desc=" · ".join(["Consultar Epresis",*(v for v in filters if v)])
         if not o["ids"]:
             desc+=f"\nFecha de ingreso · {o['day']:%d/%m/%Y}"
+        if detail:=insights.description(o):
+            desc+="\n"+detail
+        if o.get("view")=="analisis":
+            o["question"],o["groq"],o["gemini"]=text,groq,gemini
+            if groq or gemini:
+                desc+="\nLa IA recibirá conteos agrupados, sin nombres ni datos de las guías."
+        desc+="\nSolo lectura. Sin archivos, envíos ni cambios de estado."
     elif a in ("reportes","ruta_sd"):
         desc=report_summary(plan.cfg,o)
     elif a=="denuncia":
@@ -221,6 +234,10 @@ async def execute(plan):
     claim(plan)
     if a=="buscar":
         found=await actions.preview(o)
+        if found.snapshot is not None:
+            plan.snapshot=found.snapshot
+            result=insights.analyze(found.snapshot,o,o.get("question",""),o.get("groq"),o.get("gemini"))
+            return "\n".join([result,*found.warnings]),None
         result="\n\n".join([*(label for label,_ in found.items),*found.warnings])
         return f"{len(found.items)} pedido(s)\n"+(result or "Sin coincidencias para esos filtros."),None
     if a=="foto":

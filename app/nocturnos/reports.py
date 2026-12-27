@@ -1,5 +1,6 @@
 """Excel y foto del cierre nocturno. No necesita Microsoft Office."""
 import re
+from collections import Counter
 from datetime import datetime
 from io import BytesIO
 from urllib.parse import parse_qs, urlsplit
@@ -120,6 +121,49 @@ def render_png(path):
     return target
 
 
+def _verify_clients(book, data, service, filename):
+    # En rango personalizado, la fecha y el corte del nombre corresponden al
+    # panel inicial. El rango real se comprueba en la consulta y en la pantalla.
+    if not filename.casefold().startswith(f"estados_cliente_{service}_"):
+        raise NightError(f"El Excel descargado no es de {SERVICES[service]}. No se envió el reporte.")
+    if "Estados por Cliente" not in book.sheetnames or book.active.title != "Estados por Cliente":
+        raise NightError("El Excel de Clover no contiene la tabla de Estados por Cliente esperada.")
+    sheet = book.active
+
+    def count(value):
+        if value is None or value == "":
+            return 0
+        if isinstance(value, bool) or not str(value).strip().isdigit():
+            raise ValueError
+        return int(value)
+
+    try:
+        columns = data["columnas"]
+        states = [str(c["estado_id"]) for c in columns]
+        headers = [normalize_text(c["estado_nombre"]) for c in columns]
+        if not states or not data["filas"] or len(states) != len(set(states)):
+            raise ValueError
+        if ([normalize_text(c.value) for c in sheet[1][2:]] != ["CLIENTE", *headers, "TOTAL"]
+                or normalize_text(sheet.cell(sheet.max_row, 3).value) != "TOTAL"):
+            raise ValueError
+        expected = Counter()
+        totals = [0] * (len(states) + 1)
+        for row in data["filas"]:
+            counts = [count(row["estados"].get(key)) for key in states] + [count(row["total"])]
+            expected[(str(row["cliente_nombre"]).strip(), *counts)] += 1
+            totals = [a+b for a,b in zip(totals, counts)]
+        actual = Counter(
+            (str(name).strip(), *(count(v) for v in values))
+            for name, *values in sheet.iter_rows(min_row=2, max_row=sheet.max_row-1, min_col=3, values_only=True)
+        )
+        final = [count(c.value) for c in sheet[sheet.max_row][3:]]
+    except (KeyError, IndexError, AttributeError, ValueError, TypeError) as exc:
+        raise NightError("No pude verificar las columnas de Estados por Cliente en Clover. No se envió el reporte.") from exc
+    if actual != expected or final != totals:
+        raise NightError("Los pedidos por cliente y estado difieren de la consulta de Clover. Volvé a exportar.")
+    return sheet
+
+
 async def download_clients(start, end, service, *, captures=None):
     if end < start:
         raise NightError("Revisá las fechas del reporte.")
@@ -127,7 +171,7 @@ async def download_clients(start, end, service, *, captures=None):
                     corte="23:59", corteDesde="00:00")
     def matches(response, endpoint):
         parsed = urlsplit(response.url)
-        if parsed.path != "/api/nocturno/" + endpoint:
+        if parsed.netloc != "smartpost.askcloverbi.com" or parsed.path != "/api/nocturno/" + endpoint:
             return False
         params = parse_qs(parsed.query)
         return all(params.get(k)==[v] for k,v in expected.items())
@@ -164,15 +208,11 @@ async def download_clients(start, end, service, *, captures=None):
         async with page.expect_download() as waiting:
             await export.click()
         download = await waiting.value
-        if not download.suggested_filename.startswith(f"estados_cliente_{service}_{start.isoformat()}_"):
-            raise NightError("El Excel no coincide con el servicio o la fecha. Volvé a consultar.")
+        if (await dates.first.input_value() != expected["fechaDesde"]
+                or await dates.last.input_value() != expected["fechaHasta"]):
+            raise NightError("Clover cambió el rango de fechas. Volvé a consultar antes de enviar.")
         book = load_workbook(BytesIO((await download.path()).read_bytes()))
-        sheet = book["Estados por Cliente"]
-        if (sheet.max_row != len(data["filas"])+2 or normalize_text(sheet["C1"].value) != "CLIENTE"
-                or normalize_text(sheet.cell(sheet.max_row,3).value) != "TOTAL"
-                or sorted(str(c.value).strip() for c in sheet["C"][1:-1]) !=
-                   sorted(str(r["cliente_nombre"]).strip() for r in data["filas"])):
-            raise NightError("El Excel no coincide con los clientes consultados. Volvé a exportar.")
+        sheet = _verify_clients(book, data, service, download.suggested_filename)
         style_grid(sheet, total=True)
         folder = user_path("output/nocturnos") / start.isoformat() / business_now().strftime("%H%M%S-%f")
         folder.mkdir(parents=True)
@@ -209,13 +249,14 @@ async def send_photo(cfg, hour, path, *, service="flex", captures=()):
     state = StateDB(resolve_path(cfg, "state_db"))
     # enviar_documento interpreta llaves. El texto del operador es literal.
     text = caption(cfg, hour, service).replace("{", "{{").replace("}", "}}")
+    captions = {0: text, 1: "En ruta"}
     done = 0
     skipped = 0
     try:
         async with operacion(cfg, motor="baileys") as wa:
             for index, photo in enumerate(files):
                 result = await enviar_documento(wa, photo, f"Reporte {hour}", group, f"nocturnos:{hour}",
-                                                True, None, cfg["whatsapp"], state, run, text if index == 0 else "")
+                                                True, None, cfg["whatsapp"], state, run, captions.get(index, ""))
                 if result["status"] == "already_sent":
                     skipped += 1
                 elif result["status"] != "sent":

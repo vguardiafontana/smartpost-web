@@ -7,12 +7,13 @@ from PySide6.QtCore import Qt, QThread, QTimer, Signal, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog,
     QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
-    QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget)
+    QPlainTextEdit, QPushButton, QScrollArea, QTabBar, QVBoxLayout, QWidget)
 
-from app.ia import actions, assistant, cloud, zones, planner
+from app.ia import actions, assistant, cloud, conversation, zones, planner
 from app.core.config import save_config
 from PySide6.QtWidgets import QDialog, QDialogButtonBox
 from app.ia.local import Recorder
+from app.gui.ia_transcript import Transcript
 
 
 class Job(QThread):
@@ -100,6 +101,9 @@ class IAPage(QScrollArea):
         self.setWidget(self.panel)
         self.job = self.folder = self.photo = self.photo_tmp = None
         self.confirming=False
+        self.turns=[]
+        self.last_numbers=()
+        self.snapshot=None
         self.rec = Recorder()
         QApplication.instance().aboutToQuit.connect(self.rec.cancel)
         self.timer = QTimer(self)
@@ -128,7 +132,7 @@ class IAPage(QScrollArea):
         settings.addLayout(line(button("Clave Groq",lambda:self.configure("groq")),
                                 button("Clave Gemini",lambda:self.configure("gemini")),
                                 button("Grupos por zona",self.bind_zones)))
-        hint=QLabel("La nube recibe la instrucción o el dictado. Las fotos se leen en esta PC salvo que actives Groq para fotos. Evitá datos sensibles.")
+        hint=QLabel("La nube recibe tu consulta y hasta cinco intercambios recientes del chat o el dictado. Para analizar pedidos también recibe conteos por categoría sin nombres. Las fotos se leen en esta PC salvo que actives Groq para fotos. Evitá datos sensibles.")
         hint.setWordWrap(True)
         settings.addWidget(hint)
         layout.addWidget(self.settings)
@@ -139,11 +143,33 @@ class IAPage(QScrollArea):
         title=QLabel("¿Qué necesitás hacer?")
         title.setStyleSheet("font-size:26px;font-weight:700;")
         layout.addWidget(title)
+        self.headings=(eyebrow,title)
+        self.tabs=QTabBar()
+        self.tabs.setExpanding(False)
+        self.tabs.addTab("Consulta")
+        self.tabs.addTab("Respuesta")
+        layout.addWidget(self.tabs)
+        self.response_panel=QWidget()
+        replies=QVBoxLayout(self.response_panel)
+        replies.setContentsMargins(0,0,0,0)
+        self.transcript=Transcript()
+        self.transcript.setPlaceholderText("Las respuestas y transcripciones van a aparecer acá. Podés preguntar sobre los resultados anteriores.")
+        self.transcript.setMinimumHeight(245)
+        replies.addWidget(self.transcript)
+        tools=QHBoxLayout()
+        self.copy_reply=button("Copiar respuesta",self.copy_answer)
+        self.copy_reply.setEnabled(False)
+        tools.addWidget(self.copy_reply)
+        tools.addStretch()
+        tools.addWidget(button("Nueva conversación",self.reset_chat))
+        replies.addLayout(tools)
+        layout.addWidget(self.response_panel,1)
+        self.response_panel.hide()
         self.prompt=Prompt()
         self.prompt.setMinimumHeight(116)
         self.prompt.setMaximumHeight(175)
         self.prompt.setStyleSheet("QPlainTextEdit {font-size:16px;padding:12px;border-radius:12px;border:1px solid #57516e;background:#1d1f2c} QPlainTextEdit:focus {border-color:#9981f5}")
-        self.prompt.setPlaceholderText("Por ejemplo, prepará la denuncia de las guías 1234567 y 1234568")
+        self.prompt.setPlaceholderText("Preguntame algo, pedime una tarea o pegá una foto para transcribirla.")
         self.prompt.submitted.connect(self.interpret)
         self.prompt.pasted.connect(lambda:self.picture(True))
         self.prompt.textChanged.connect(self.invalidate)
@@ -158,7 +184,7 @@ class IAPage(QScrollArea):
         controls.addStretch()
         controls.addWidget(button("Continuar  ↵",self.interpret,True))
         layout.addLayout(controls)
-        hint=QLabel("Enter para ver el resumen   ·   Mayús + Enter para otra línea   ·   Ctrl + V para pegar una foto")
+        hint=QLabel("Enter para continuar   ·   Mayús + Enter para otra línea   ·   Ctrl + V para pegar una foto")
         hint.setStyleSheet("color:#aaaac1;font-size:12px")
         hint.setWordWrap(True)
         layout.addWidget(hint)
@@ -175,8 +201,48 @@ class IAPage(QScrollArea):
         self.open=button("Abrir carpeta",lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.folder))))
         self.open.hide()
         layout.addWidget(self.open)
-        layout.addStretch()
+        self.spacer=QWidget()
+        layout.addWidget(self.spacer,1)
+        self.tabs.currentChanged.connect(self.switch_tab)
         self.online.toggled.connect(self.cancel_recording)
+
+    def switch_tab(self,index):
+        for heading in self.headings:
+            heading.setVisible(index==0)
+        self.response_panel.setVisible(index==1)
+        self.spacer.setVisible(index==0)
+        self.prompt.setMinimumHeight(72 if index else 116)
+        self.prompt.setMaximumHeight(94 if index else 175)
+        self.prompt.setFocus()
+        self.status.clear()
+
+    def reset_chat(self):
+        self.turns.clear()
+        self.last_numbers=()
+        self.snapshot=None
+        self.transcript.clear()
+        self.copy_reply.setEnabled(False)
+        self.status.clear()
+        self.prompt.setFocus()
+
+    def copy_answer(self):
+        if self.turns:
+            QApplication.clipboard().setText(self.turns[-1][1].text)
+            self.status.setText("Respuesta copiada.")
+
+    def show_answer(self,question,answer):
+        if answer.selection is not None:
+            self.snapshot=answer.selection
+        self.turns.append((question,answer))
+        self.turns=self.turns[-20:]
+        self.last_numbers=answer.numbers
+        self.tabs.setCurrentIndex(1)
+        self.transcript.show_turns(self.turns)
+        self.copy_reply.setEnabled(True)
+        self.prompt.clear()
+        self.clear_photo()
+        self.status.setText(answer.notice)
+        self.prompt.setFocus()
 
     def toggle_settings(self):
         self.settings.setVisible(self.settings.isHidden())
@@ -353,7 +419,7 @@ class IAPage(QScrollArea):
         self.photo_tmp,self.photo=tmp,path
         self.attachment.setText(name+"   × Quitar")
         self.attachment.show()
-        self.status.setText("Presioná Enter para transcribir la foto.")
+        self.status.setText("Presioná Enter para transcribir. Si querés solo los números, escribí «Transcribime los números».")
         self.prompt.setFocus()
 
     def interpret(self):
@@ -363,9 +429,18 @@ class IAPage(QScrollArea):
         if not text and not self.photo:
             self.status.setText("Escribí o dictá el pedido, o adjuntá una foto.")
             return
+        history=tuple((q,a.text) for q,a in self.turns if a.conversational)
+        selections=tuple(a.selection for _,a in self.turns if a.selection is not None)
         args=(text,self.online.isChecked(),self.extra.isChecked(),self.photo,
-              self.share.isChecked() and self.online.isChecked())
-        self.run("Preparando el resumen…",lambda:asyncio.run(assistant.prepare(*args)),self.review)
+              self.share.isChecked(),history,self.last_numbers,self.snapshot,selections,tuple(self.turns))
+        question=(text or "Transcribí la foto") + ("  ·  Foto" if self.photo else "")
+        def received(value):
+            if isinstance(value,conversation.Answer):
+                self.show_answer(question,value)
+            else:
+                self.review(value)
+        self.run("Leyendo la foto…" if self.photo else "Procesando tu consulta…",
+                 lambda:asyncio.run(conversation.respond(*args)),received)
 
     def review(self,plan):
         if not self.isVisible():
@@ -393,7 +468,16 @@ class IAPage(QScrollArea):
                 self.prompt.clear()
                 self.status.setText("Tarea iniciada en SmartPost.")
             else:
-                self.run("Ejecutando la tarea confirmada…",lambda:asyncio.run(assistant.execute(plan)),self.result)
+                question=self.prompt.toPlainText()
+                def completed(pair):
+                    if action=="buscar":
+                        self.snapshot=plan.snapshot
+                        self.show_answer(question,conversation.Answer(pair[0],selection=plan.snapshot,notice="Podés pedirme otros datos de esta lista o cambiar el formato."))
+                    elif action in {"conteo","fotos","distribuidor"}:
+                        self.show_answer(question,conversation.Answer(pair[0]))
+                    else:
+                        self.result(pair)
+                self.run("Ejecutando la tarea confirmada…",lambda:asyncio.run(assistant.execute(plan)),completed)
         except Exception as exc:
             self.status.setText(str(exc).splitlines()[0] if str(exc) else "No se pudo iniciar la tarea.")
         finally:
@@ -403,6 +487,7 @@ class IAPage(QScrollArea):
         text,self.folder=pair
         self.prompt.clear()
         self.clear_photo()
+        self.tabs.setCurrentIndex(0)
         self.status.setText("Resultado")
         self.output.setPlainText(text or "Sin resultados.")
         self.output.show()

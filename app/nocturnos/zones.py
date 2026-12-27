@@ -13,14 +13,13 @@ def chunks(count):
 
 # Copiar el bloque conserva los estilos de Clover sin alterar la tabla original.
 _CAPTURE = """(zone, params) => {
-    const {start, end, service, number, pages} = params;
+    const {start, end} = params;
     const copy = zone.cloneNode(true);
     const rows = [...copy.querySelectorAll('tbody tr')];
     rows.forEach((row, i) => { if (i < start || i >= end) row.remove(); });
     const header = copy.querySelector('.zona-header');
     const name = header.firstChild.textContent.trim();
-    header.textContent = name + '   ·   ' + service + '   ·   En ruta   ·   ' +
-        (start+1) + '–' + end + ' de ' + rows.length + '   ·   ' + number + '/' + pages;
+    header.textContent = name;
     const root = document.createElement('div');
     root.id = 'smartpost-zone';
     root.className = 'report-section';
@@ -66,8 +65,7 @@ async def capture_zones(page, service, rows, folder):
         parts = chunks(count)
         for number, (start, end) in enumerate(parts, 1):
             try:
-                info = await group.evaluate(_CAPTURE, dict(start=start, end=end, service=service,
-                                                           number=number, pages=len(parts)))
+                info = await group.evaluate(_CAPTURE, dict(start=start, end=end))
                 zone = normalize_text(info["name"])
                 if not info["fits"] or len(info["ids"]) != end - start:
                     raise NightError("Una fila de Clover no entra completa en la captura. No se envió el lote.")

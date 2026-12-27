@@ -18,7 +18,7 @@ test('the new page requests versioned code instead of the old cached script', ()
 });
 
 test('the current navigation opens the labels screen', () => {
-  const ids = ['homeStep', 'composeStep', 'jobStep', 'searchStep', 'reportsStep', 'visitPhotosStep', 'driverMessagesStep', 'denunciasStep', 'etiquetasStep'];
+  const ids = ['homeStep', 'composeStep', 'jobStep', 'searchStep', 'reportsStep', 'visitPhotosStep', 'driverMessagesStep', 'denunciasStep', 'etiquetasStep', 'settingsStep'];
   const nodes = Object.fromEntries(ids.map(id => [id, {classList: {hidden: true, toggle(name, value) { this.hidden = value; }}}]));
   nodes.pageTitle = {textContent: ''};
   for (const id of ids) assert.match(html, new RegExp(`id="${id}"`));

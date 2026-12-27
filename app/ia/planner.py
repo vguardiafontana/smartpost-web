@@ -7,7 +7,7 @@ from app.busqueda_guias.service import extract_identifiers
 from app.core.runtime_paths import user_path
 from app.core.utils import normalize_text as norm
 from app.ia.cloud import command
-from app.ia import sellers, zones
+from app.ia import sellers, zones, insights
 
 ACTIONS = {"": "Instrucción incompleta",
            "denuncia":"Preparar denuncia", "sitio":"Página oficial de denuncias",
@@ -21,16 +21,33 @@ ACTIONS = {"": "Instrucción incompleta",
 STATES = {"ruta":70, "puerta":204, "entregada":39, "primera visita":127,
           "segunda visita":119, "tercera visita":183, "reprogramacion":117, "arribado":134,
           "rechazado":51, "sin stock":203}
-ALIASES = {70:r"EN RUTA|A RUTA", 204:r"EN LA PUERTA|EN PUERTA",39:r"POD|ENTREGAD[OA]S?",
+ALIASES = {70:r"EN RUTA|A RUTA|EN REPARTO|EN CAMINO|EN DISTRIBUCION", 204:r"EN LA PUERTA|EN PUERTA",39:r"POD|ENTREGAD[OA]S?",
            117:r"REPROGRAM(?:ACION|ADOS?|ADAS?|AR)",127:r"(?:PRIMERA|1RA|1) VISITA",
            119:r"(?:SEGUNDA|2DA|2) VISITA",183:r"(?:TERCERA|3RA|3) VISITA",
            134:r"ARRIBAD[OA]S?",51:r"RECHAZAD[OA]S?",203:r"SIN STOCK"}
 REPORTS = ("21","23","sd")
 
 
-def suggest(text, gemini, groq):
-    prompt = """Interpretá una orden logística en español. Devolvé solo un objeto JSON con las claves accion, origen, destino, localidad, seller, mensaje, distribuidor. mensaje solo texto literal que solicita enviar. distribuidor solo nombre o DNI literal para una búsqueda sin guía. seller es el nombre del comercio literal, sin corregir la ortografía. No confundas comercio con localidad. accion es denuncia (preparar denuncia y mensajes para sellers), fotos (visitas sin foto), reportes (reportes y visitas), ruta_sd (Excel de Same Day en ruta), distribuidor (buscar persona), directo (mensaje a distribuidor por nombre), conteo (contadores de Clover), buscar, estado (cambio), mensaje (avisar chofer), zona (WhatsApp al grupo de la zona del pedido), etiquetas (crear), 21 (reporte por zona), 23 (reporte Flex), sd (reporte Same Day). origen es el estado actual y destino el nuevo. Valores de estado: """ + ", ".join(STATES) + ". localidad solo ciudad mencionada. Datos ausentes o ambiguos: cadena vacía. Orden: "
-    raw, model = command(prompt + re.sub(r"\b\d{4,}\b", "GUIA", text[:1800]), gemini, groq)
+_KEYS = "accion origen destino localidad seller distribuidor mensaje vista agrupar campos formato ordenar pregunta".split()
+_SCHEMA = {"type":"object","required":_KEYS,"additionalProperties":False,
+           "properties":{key:{"type":"string"} for key in _KEYS}}
+_SCHEMA["properties"]["accion"]["enum"] = [k for k in ACTIONS if k] + ["conversar","aclarar"]
+_SCHEMA["properties"]["formato"]["enum"] = ["","auto","tabla","fichas","numeros"]
+_SCHEMA["properties"]["vista"]["enum"] = ["","lista","resumen","cantidad","ranking","analisis"]
+
+
+def suggest(text, gemini, groq, followup=False):
+    prompt = """Interpretá la intención en español rioplatense. Devolvé solo JSON con strings. Claves: """ + ",".join(_KEYS) + """.
+Vacío si no se pidió. accion=buscar para ver, contar, comparar o analizar pedidos. "Pasame los envíos en ruta" pide una lista, incluso Same Day. "Pasalos a en ruta" cambia estado. conversar para charla o explicar. aclarar y pregunta breve ante ambigüedad.
+Solo por orden explícita: estado (cambio), mensaje (a chofer), zona (grupo), directo (a distribuidor), distribuidor (buscar persona), etiquetas, denuncia, fotos (visitas sin foto), conteo (Clover), reportes (reportes y visitas), ruta_sd (Excel Same Day en ruta), 21,23,sd (cierres).
+origen=estados actuales separados por comas, destino=nuevo estado. Usá """ + ",".join(STATES) + """.
+localidad, seller, distribuidor y mensaje son literales. No confundas columna o agrupación con filtro.
+vista=lista,cantidad,ranking,resumen o analisis si pide interpretar. agrupar y campos separados por comas, ordenar por una columna. Opciones: """ + ",".join(insights.FIELDS) + """.
+Elegí formato tabla para comparar, fichas para detalle, numeros para copiar solo IDs, auto si no especifica. campos en orden pedido o vacío si pide lista general. Cliente final=destinatario. Comercio=seller. Nunca inventes valores."""
+    if followup:
+        prompt += " Repregunta sobre una lista ya consultada. Solo nuevos filtros y formato."
+    masked = re.sub(r"\b\d{4,}\b","GUIA",text[:1800])
+    raw, model = command(prompt+"\nConsulta: "+masked, gemini, groq, schema=_SCHEMA, effort="medium")
     obj = json.loads(raw[raw.index("{"):raw.rindex("}")+1])
     if not isinstance(obj,dict) or any(not isinstance(v,str) for v in obj.values()):
         raise ValueError("Revisá la interpretación.")
@@ -62,7 +79,17 @@ def remember(text, fields):
     path.with_suffix(".tmp").replace(path)
 
 
-def interpret(text, cloud=False, gemini=False, groq=True):
+# Solo consultas inequívocas de lectura. Cualquier filtro o intención adicional pasa al modelo.
+_SIMPLE_LIST = re.compile(
+    r"(?:(?:DAME|DECIME|PASAME|MOSTRAME|LISTAME|TRAEME|QUIERO VER|BUSCAME|BUSCA) )?"
+    r"(?:TODOS )?(?:LOS )?(?:ENVIOS|PEDIDOS|PAQUETES) "
+    r"(?:(?:DE )?(?:FLEX|SAME ?DAY) )?(?:(?:QUE )?(?:ESTAN |FIGURAN ))?"
+    r"(?:EN RUTA|EN LA PUERTA|EN REPARTO|ARRIBADOS|ENTREGADOS)"
+    r"(?: QUE HAYA)?(?: AHORA)?(?: (?:EN |DE )?(?:FLEX|SAME ?DAY))?(?: DE HOY| HOY)?(?: POR FAVOR)?"
+)
+
+
+def interpret(text, cloud=False, gemini=False, groq=True, *, followup=False):
     key = norm(text)
     ids = extract_identifiers(text)
     without_photos = re.search(r"\b(?:SIN FOTOS?|FALTAN FOTOS?|FOTOS? PENDIENTES?|SIN EVIDENCIA|NO (?:TIENEN?|TIENE|TRAEN|CARGARON|SUBIERON|HAY) (?:LA |LAS )?FOTOS?)\b",key)
@@ -72,11 +99,11 @@ def interpret(text, cloud=False, gemini=False, groq=True):
     if literal:
         ids = extract_identifiers(text[:literal.start(1)])
         key = norm(text[:literal.start(1)])
-    remembered = memories().get(signature(text))
-    if remembered and "seller" in remembered and remembered.get("action") in ("buscar","estado","etiquetas"):
-        return dict(remembered, ids=ids, body=zones.body(text) if remembered["action"]=="zona" else "", note="Usé una corrección que guardaste. Revisá los filtros.")
+    if not followup and _SIMPLE_LIST.fullmatch(key):
+        cloud=False
+    remembered = memories().get(signature(text)) if not followup else None
     try:
-        ai, model = suggest(text,gemini,groq) if cloud else ({}, "")
+        ai, model = suggest(text,gemini,groq,followup) if cloud else ({}, "")
         note = f"Propuesta de {model}. Revisá los datos." if cloud else "Comandos básicos. Revisá los filtros."
     except Exception as exc:
         ai = {}
@@ -84,7 +111,18 @@ def interpret(text, cloud=False, gemini=False, groq=True):
     action = ai.get("accion","")
     if action not in ACTIONS:
         action = ""
-    if "DENUNCIA" in key:
+    read = insights.read_request(key,ai,ids,without_photos)
+    if followup:
+        action="buscar"
+    elif ai.get("accion")=="conversar" and not (insights.READ.search(key) and insights.SUBJECT.search(key)):
+        action=""
+    elif read or _SIMPLE_LIST.fullmatch(key):
+        action="buscar"
+    elif ai.get("accion")=="conversar":
+        action=""
+    elif ai.get("accion")=="aclarar" and ai.get("pregunta"):
+        raise ValueError(ai["pregunta"][:250])
+    elif "DENUNCIA" in key:
         if not ids and re.search("CARPETA|DESCARGAD|VER PDF",key):
             action="descargas"
         elif not ids and re.search("PAGINA|SITIO|WEB|PORTAL|ABRI",key):
@@ -114,7 +152,7 @@ def interpret(text, cloud=False, gemini=False, groq=True):
         action = "etiquetas"
     elif re.search(r"MENSAJE|AVISA|ESCRIBI|NOTIFICA|MANDALE|WHATS ?APP|DECILE|PEDILE",key):
         action = "mensaje"
-    elif re.search(r"CAMBIA|PAS[AEO]|MARCA|PONE|MOVER|ACTUALIZA",key):
+    elif re.search(r"CAMBIA|\bPAS(?:A|AR|ALO|ALA|ALOS|ALAS)\b|MARCA|PONE|MOVER|ACTUALIZA",key):
         action = "estado"
     elif re.search(r"BUSCA|LISTA|CONSULTA|MOSTRA",key):
         action = "buscar"
@@ -122,6 +160,10 @@ def interpret(text, cloud=False, gemini=False, groq=True):
         action = ""
     elif ids and not re.search("[A-Z]",key):
         action = "buscar"
+    if action in (*REPORTS,"reportes","ruta_sd") and not insights.REPORT.search(key) and not re.search(r"\b(?:HACEME|EXPORT\w*|SACA\w*|MANDA\w*|ENVIA\w*|GENERA\w*)\b.*\bSAME ?DAY\b",key):
+        action=""
+    if action=="estado" and re.search(r"\bPASAME\b",key) and not re.search(r"\b(?:CAMBIA\w*|MARCA\w*|PONE\w*)\b",key):
+        action="buscar"
     if action=="estado" and not re.search(r"CAMBI|PAS[AEO]|MARCA|PONE|MOVER|ACTUALIZA|ASIGNA|REPROGRAMA|REGISTRA|LLEVA|MODIFICA|DEJA",key):
         action=""
     if action=="zona" and not re.search(r"\b(?:ZONAS?|GRUPO DE REPARTO)\b",key):
@@ -131,6 +173,20 @@ def interpret(text, cloud=False, gemini=False, groq=True):
         ids = extract_identifiers(prefix)
         key = prefix
     seller = sellers.from_prompt(key,ai.get("seller",""),ai.get("localidad","")) if action in ("estado","mensaje","zona","etiquetas","buscar","") else ""
+    shape=insights.shape(key,ai) if action=="buscar" else {}
+    if action=="buscar":
+        hint=norm(ai.get("seller",""))
+        if "seller" in shape.get("fields",()) and not re.search(r"\b(?:DEL SELLER|DEL CLIENTE|SELLER [A-Z]+ (?:EN RUTA|QUE))\b",key):
+            seller=hint=""
+        if hint in ("SELLER","CLIENTE","SAME DAY","FLEX","TODOS","SM","CADA SELLER"):
+            hint=""
+        if hint and " "+hint+" " in " "+key+" ":
+            seller=hint
+        elif (re.search(r"\b(?:POR|QUE|CADA|SEGUN EL|CUAL) (?:SELLER|CLIENTE)\b",key) or
+              re.match(r"^(?:SAME ?DAY|FLEX|AYER|HOY|TODOS|LOS PEDIDOS|LOS ENVIOS|LOS PAQUETES|LAS GUIAS|ESA LISTA|ESTA LISTA|CADA|ESOS|ZONA)\b",seller)):
+            seller=""
+        if ai.get("accion")=="buscar" and not hint and not re.search(r"\b(?:SELLER|SELER|CELLER|CELER|DEL CLIENTE)\b",key):
+            seller=""
     if not action and seller and re.search(r"PEDIDOS?|GUIAS?|ARRIBAD",key):
         action = "buscar"
     hits = sorted((m.start(),sid) for sid,pattern in ALIASES.items()
@@ -146,6 +202,10 @@ def interpret(text, cloud=False, gemini=False, groq=True):
                     src,dst = dst,src
             elif len(hits)==1 and not re.search(r"ESTA[N]? |FIGURA[N]? |QUE SON |SALIERON ",key[:hits[0][0]]):
                 dst,src=src,None
+    sources=tuple(dict.fromkeys(sid for _,sid in hits)) if action=="buscar" else ()
+    if action=="buscar" and not sources:
+        sources=tuple(dict.fromkeys(STATES[n.strip()] for n in ai.get("origen","").lower().split(",") if n.strip() in STATES))
+        src=sources[0] if sources else None
     area = re.search(r"\b(?:ZONA (SUR|NORTE|OESTE|CABA)|CABA)\b",key)
     city = norm(ai.get("localidad",""))
     if not city or city not in key or city in ("SUR","NORTE","OESTE","CABA"):
@@ -154,9 +214,15 @@ def interpret(text, cloud=False, gemini=False, groq=True):
         city = ""
     if "LA PLATA" in key and "LA PLATA" not in seller:
         city = "LA PLATA"
+    if remembered and not _SIMPLE_LIST.fullmatch(key) and remembered.get("action")==action and action in ("buscar","estado","etiquetas"):
+        seller=seller or remembered.get("seller","")
+        city=city or remembered.get("city","")
     check_key = key.replace("NO ENVIAR","SIN ENVIAR")
     if action=="fotos" and without_photos:
         check_key = check_key.replace(without_photos[0],"SIN FOTO")
+    if action=="buscar":
+        check_key=re.sub(r"\bNO (?:REPORTES?|INFORMES?|EXCEL|ARCHIVOS?)\b","",check_key)
+        check_key=check_key.replace("MENOS PEDIDOS","POCOS PEDIDOS")
     if re.search(r"\b(NO |EXCEPTO |MENOS |SALVO )",check_key) and not (action=="mensaje" and "NO RECIB" in key and not key.startswith("NO ")):
         action = ""
         note = "Hay una negación o excepción. Reescribí el pedido indicando solo lo que querés hacer."
@@ -166,7 +232,7 @@ def interpret(text, cloud=False, gemini=False, groq=True):
         note = "Problema de entrega no es un estado único. Indicá las guías o el estado preciso."
     template = ("prioridad" if "PRIORI" in key else "entregado" if "NO RECIB" in key else
                 "visita_cliente_en_domicilio" if "VISITA" in key else "")
-    if not seller and re.search(r"\b(?:SELLER|SELER|CELLER|CELER)\b",key) and action in ("estado","mensaje","zona","etiquetas","buscar"):
+    if not seller and "seller" not in shape.get("groups",()) and "seller" not in shape.get("fields",()) and re.search(r"\b(?:SELLER|SELER|CELLER|CELER)\b",key) and action in ("estado","mensaje","zona","etiquetas","buscar"):
         action = ""
         note = "Falta el nombre del seller. Completalo antes de consultar."
     custom = literal[1].strip() if literal else ""
@@ -186,7 +252,7 @@ def interpret(text, cloud=False, gemini=False, groq=True):
             custom=speech[1].strip()
     if action=="mensaje" and custom:
         template=""
-    return dict(action=action, ids=ids, source=src, target=dst, seller=seller, who=name,
+    return dict(action=action, ids=ids, source=src, target=dst, seller=seller, who=name, sources=sources, **shape,
                 body=(zones.body(text) or custom) if action=="zona" else custom if action in ("mensaje","directo") else "",
                 area=(area.group(1) or "CABA") if area else "", city=city.title(),
                 service="SM" if re.search(r"SAME ?DAY",key) else "FLEX" if "FLEX" in key else "",

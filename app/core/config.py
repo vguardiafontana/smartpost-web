@@ -117,6 +117,12 @@ def resolve_path(cfg: dict[str, Any], key: str) -> Path:
     if not value:
         raise ConfigError(f"Falta paths.{key} en configuración")
     p = Path(str(value))
+    if key == "epresis_profile":
+        from app.descarga.credentials import web_provider
+        if web_provider is not None:
+            profile = web_provider.current()[2]
+            if profile:
+                p = p.with_name(f"{p.name}-{profile}")
     if p.is_absolute():
         return p
     # Bundled, read-only resources stay next to the application image.
