@@ -2,9 +2,11 @@
 
 Los cambios relevantes de SmartPost se documentan aquí. Desktop utiliza una versión base de tres componentes y un número de compilación adicional. El detalle de las versiones anteriores se conserva en [GitHub Releases](https://github.com/vguardiafontana/smartpost-web/releases).
 
-## 3.1.0 — 2026-12-26
+## 3.1.0 — 2026-12-28
 
 ### Últimas mejoras
+
+- Reportes nocturnos permite combinar filtros por columna. El visor de QR, la copia de guías y los cambios masivos respetan la selección visible.
 
 - La web permite verificar y guardar el acceso a Epresis desde Configuración. La contraseña queda cifrada y se usa en los próximos inicios de sesión del servidor.
 - El reporte de las 21 se envía como foto. Se evita repetir el mismo cierre al regenerarlo en los dos minutos siguientes.

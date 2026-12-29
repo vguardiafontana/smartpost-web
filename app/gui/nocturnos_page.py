@@ -9,7 +9,7 @@ from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFormLayout,
     QGroupBox, QHBoxLayout, QMenu, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea,
-    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QSizePolicy,
+    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QSizePolicy, QListWidget, QListWidgetItem,
 )
 
 from app.core.dates import operation_date
@@ -90,6 +90,132 @@ KINDS = [("Todos los QR", ""), ("Flex", night.FLEX), ("Ecommerce", night.ECOM),
          ("Sin verificar", night.UNKNOWN)]
 
 
+COLUMNS = ("Guía", "Remito", "Seller", "Dirección", "Estado", "QR", "Nuevo estado")
+FILTERS = COLUMNS + ("Guía agente", "Destinatario", "Servicio", "Fecha de ingreso")
+
+
+def search_terms(text):
+    # Conservar juntos los componentes de remitos como ABC-01.
+    return [term for word in text.split() if (term := normalize_text(word))]
+
+
+def field_values(row):
+    state = night.STATES.get(row.state, night.TARGETS.get(row.state, "—"))
+    return (row.guide, row.receipt, row.seller, row.address, state, row.kind,
+            night.TARGETS.get(row.target, "Sin cambio"), row.agent, row.customer,
+            "Same Day" if row.service == "SM" else row.service,
+            row.day.strftime("%d/%m/%Y") if row.day else "")
+
+
+class FilterList(QListWidget):
+    def mousePressEvent(self, event):
+        item = self.itemAt(event.position().toPoint())
+        if item is not None and event.button() == Qt.LeftButton:
+            self.setCurrentItem(item)
+            item.setCheckState(Qt.Unchecked if item.checkState() == Qt.Checked else Qt.Checked)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+
+class ColumnFilter(QDialog):
+    def __init__(self, parent, column, counts, selected):
+        super().__init__(parent)
+        self.setWindowTitle(f"Filtrar por {FILTERS[column].lower()}")
+        self.resize(450, 460)
+        self.values = set(selected)
+        self.counts = counts
+        self.items = {}
+        layout = QVBoxLayout(self)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText(f"Buscar por {FILTERS[column].lower()}…")
+        self.search.setClearButtonEnabled(True)
+        layout.addWidget(self.search)
+        self.listing = FilterList()
+        self.listing.setStyleSheet("QListWidget {background:#252735; border:1px solid #393b50; border-radius:8px}"
+                                   "QListWidget::item {padding:6px} QListWidget::item:hover {background:#35364a}")
+        self.listing.setSelectionMode(QListWidget.NoSelection)
+        layout.addWidget(self.listing, 1)
+        for value in sorted(counts.keys() | self.values, key=normalize_text):
+            label = value or "Sin dato"
+            item = QListWidgetItem(f"{label}  ·  {counts[value]}", self.listing)
+            item.setToolTip(label)
+            item.setData(Qt.UserRole, value)
+            item.setCheckState(Qt.Checked if value in selected else Qt.Unchecked)
+            self.items[value] = (item, normalize_text(label))
+        self.hint = QLabel()
+        self.hint.setWordWrap(True)
+        self.uncheck = button("Desmarcar todo", self.uncheck_all)
+        self.uncheck.setStyleSheet("QPushButton {padding:4px 10px; font-size:12px}")
+        summary = QHBoxLayout()
+        summary.addWidget(self.hint, 1)
+        summary.addWidget(self.uncheck)
+        layout.addLayout(summary)
+        self.remove = button("Quitar filtro", self.clear_filter)
+        self.remove.setEnabled(bool(selected))
+        self.apply = button("Aplicar", self.accept, True)
+        self.apply.setDefault(True)
+        line(layout, self.remove, button("Cancelar", self.reject), self.apply)
+        self.search.textChanged.connect(self.update_matches)
+        self.listing.itemChanged.connect(self.toggle)
+        self.update_matches()
+
+    def toggle(self, item):
+        value = item.data(Qt.UserRole)
+        if item.checkState() == Qt.Checked:
+            self.values.add(value)
+        else:
+            self.values.discard(value)
+        self.update_hint()
+
+    def update_matches(self):
+        terms = search_terms(self.search.text())
+        self.found = set()
+        for value, (item, label) in self.items.items():
+            match = all(term in label for term in terms)
+            item.setHidden(not match)
+            if match:
+                self.found.add(value)
+        self.update_hint()
+
+    def uncheck_all(self):
+        self.listing.blockSignals(True)
+        for value in self.values:
+            self.items[value][0].setCheckState(Qt.Unchecked)
+        self.listing.blockSignals(False)
+        self.values.clear()
+        self.update_hint()
+
+    def update_hint(self):
+        self.uncheck.setVisible(bool(self.values))
+        if self.values:
+            count = sum(self.counts[v] for v in self.values)
+            text = f"Opciones marcadas: {len(self.values)} · Pedidos: {count}"
+        elif self.found:
+            text = "Marcá opciones o escribí para aplicar todas las coincidencias."
+        else:
+            text = "Sin coincidencias. Probá con otro texto."
+        self.hint.setText(text)
+        self.apply.setEnabled(bool(self.values or (self.found and self.search.text().strip())))
+
+    def accept(self):
+        if not self.apply.isEnabled():
+            return
+        if not self.values:
+            self.values = self.found.copy()
+        super().accept()
+
+    def clear_filter(self):
+        self.values.clear()
+        super().accept()
+
+
 class StateCombo(QComboBox):
     def wheelEvent(self, event):
         # Desplazarse por la tabla no cambia ninguna decisión.
@@ -112,6 +238,11 @@ class LabelViewer(QDialog):
         filters.addWidget(self.kind)
         filters.addWidget(self.search, 1)
         layout.addLayout(filters)
+        if owner.column_filters:
+            active = QLabel(owner.filter_description())
+            active.setTextFormat(Qt.PlainText)
+            active.setWordWrap(True)
+            layout.addWidget(active)
         self.caption = QLabel()
         self.caption.setAlignment(Qt.AlignCenter)
         self.caption.setTextFormat(Qt.PlainText)
@@ -204,6 +335,7 @@ class NocturnosPage(QScrollArea):
         title.setStyleSheet("font-size:22px;font-weight:700")
         self.rows = []
         self.index = []
+        self.column_filters = {}
         self.service = combo([("FLEX", "flex"), ("Same Day", "ecommerce"),
                               ("24-48", "ecommerce2448"), ("Todos", night.ALL)])
         self.state = combo([("En la puerta", [night.DOOR]), ("En ruta", [night.ROUTE]),
@@ -247,16 +379,36 @@ class NocturnosPage(QScrollArea):
         self.query = QLineEdit()
         self.query.setPlaceholderText("Dirección, guía, remito, seller, destinatario…")
         self.query.setClearButtonEnabled(True)
+        self.filter_button = QPushButton("Filtros")
+        self.filter_button.setStyleSheet("QPushButton {padding:8px 22px 8px 12px}")
+        menu = QMenu(self.filter_button)
+        self.filter_actions = []
+        for i, name in enumerate(FILTERS):
+            action = menu.addAction(name)
+            action.triggered.connect(lambda checked=False, col=i: self.open_filter(col))
+            self.filter_actions.append(action)
+        self.filter_button.setMenu(menu)
+        self.filter_info = QLabel()
+        self.filter_info.setTextFormat(Qt.PlainText)
+        self.filter_info.setWordWrap(True)
+        self.filter_info.setStyleSheet("color:#c3b8ff")
+        self.clear_btn = button("Limpiar filtros", self.clear_filters)
+        self.clear_btn.setStyleSheet("QPushButton {padding:4px 10px; font-size:12px}")
         self.view = button("Ver etiquetas", self.preview, True)
         self.copy = button("Copiar guías", self.copy_visible)
         tools = QHBoxLayout()
-        for w in [self.kind, self.query, self.view, self.copy]:
+        for w in [self.kind, self.query, self.filter_button, self.view, self.copy]:
             tools.addWidget(w, 1 if w is self.query else 0)
         layout.addLayout(tools)
         self.summary = QLabel()
-        layout.addWidget(self.summary)
-        self.table = QTableWidget(0, 7)
-        self.table.setHorizontalHeaderLabels(["Guía", "Remito", "Seller", "Dirección", "Estado", "QR", "Nuevo estado"])
+        line(layout, self.summary, self.clear_btn)
+        layout.addWidget(self.filter_info)
+        self.table = QTableWidget(0, len(COLUMNS))
+        self.table.setHorizontalHeaderLabels(COLUMNS)
+        header = self.table.horizontalHeader()
+        header.setSectionsClickable(True)
+        header.sectionClicked.connect(self.open_filter)
+        header.setToolTip("Tocá el título de una columna para filtrar")
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.verticalHeader().hide()
@@ -305,10 +457,8 @@ class NocturnosPage(QScrollArea):
     def reset(self):
         self.rows, self.index = [], []
         self.table.setRowCount(0)
-        self.kind.setCurrentIndex(0)
-        self.query.clear()
+        self.clear_filters()
         self.notice.setText("Elegí los filtros y buscá etiquetas. Consultar Clover sólo actualiza los contadores.")
-        self.refresh()
 
     def link(self):
         dialog = QDialog(self)
@@ -457,10 +607,12 @@ class NocturnosPage(QScrollArea):
                     ok += 1
                     row.state = row.target
                     row.detail = "Confirmado"
+                    self.index[i] = self.search_text(row)
                     self.table.item(i, 4).setText(night.TARGETS[row.target])
                 else:
                     row.detail = item.get("change_message") or item.get("message") or "Sin confirmar"
                 self.update_detail(i)
+            self.refresh()
             self.notice.setText(f"Confirmados {ok} de {len(self.pending)}. Volvé a consultar para actualizar los totales.")
 
     def update_detail(self, i):
@@ -472,10 +624,10 @@ class NocturnosPage(QScrollArea):
         self.index = []
         self.table.setRowCount(len(self.rows))
         for i, row in enumerate(self.rows):
-            self.index.append(normalize_text(" ".join([row.guide, row.receipt, row.agent, row.customer, row.seller,
-                                                        row.address, row.label_text, row.service])))
-            state = night.STATES.get(row.state, night.TARGETS.get(row.state, "—"))
-            for j, text in enumerate((row.guide, row.receipt, row.seller or "—", row.address, state, row.kind, "")):
+            self.index.append(self.search_text(row))
+            for j, text in enumerate((*field_values(row)[:6], "")):
+                if j == 2 and not text:
+                    text = "—"
                 cell = QTableWidgetItem(text)
                 cell.setToolTip(text)
                 self.table.setItem(i, j, cell)
@@ -494,15 +646,72 @@ class NocturnosPage(QScrollArea):
         self.rows[i].target = self.table.cellWidget(i, 6).itemData(index)
         self.refresh()
 
-    def matches(self, kind, query):
-        terms = normalize_text(query).split()
-        return [i for i, row in enumerate(self.rows) if (not kind or row.kind == kind)
-                and all(t in self.index[i] for t in terms)]
+    @staticmethod
+    def search_text(row):
+        fields = field_values(row)
+        # El nuevo estado es una propuesta, no el estado actual del pedido.
+        return normalize_text(" ".join((*fields[:6], *fields[7:], row.label_text, row.service)))
+
+    def matches(self, kind, query, skip=None):
+        terms = search_terms(query)
+        filters = [(col, values) for col, values in self.column_filters.items() if col != skip]
+        result = []
+        for i, row in enumerate(self.rows):
+            if (kind and row.kind != kind) or not all(t in self.index[i] for t in terms):
+                continue
+            if filters:
+                fields = field_values(row)
+                if not all(fields[col] in values for col, values in filters):
+                    continue
+            result.append(i)
+        return result
+
+    def open_filter(self, column):
+        if not self.rows:
+            return
+        indices = self.matches(self.kind.currentData(), self.query.text(), skip=column)
+        counts = Counter(field_values(self.rows[i])[column] for i in indices)
+        dialog = ColumnFilter(self, column, counts, self.column_filters.get(column, set()))
+        if dialog.exec() == QDialog.Accepted:
+            if dialog.values:
+                self.column_filters[column] = dialog.values
+            else:
+                self.column_filters.pop(column, None)
+            self.refresh()
+        dialog.deleteLater()
+
+    def filter_description(self):
+        parts = []
+        for col, values in self.column_filters.items():
+            choices = sorted(v or "Sin dato" for v in values)
+            extra = f" (+{len(choices)-2})" if len(choices) > 2 else ""
+            parts.append(f"{FILTERS[col]}: {', '.join(choices[:2])}{extra}")
+        return "   ·   ".join(parts)
+
+    def clear_filters(self):
+        self.column_filters.clear()
+        self.kind.blockSignals(True)
+        self.query.blockSignals(True)
+        self.kind.setCurrentIndex(0)
+        self.query.clear()
+        self.kind.blockSignals(False)
+        self.query.blockSignals(False)
+        self.refresh()
 
     def selected(self):
         return [i for i in self.visible if self.rows[i].editable() and self.rows[i].target]
 
     def refresh(self):
+        self.filter_button.setEnabled(bool(self.rows))
+        self.filter_button.setText(f"Filtros ({len(self.column_filters)})" if self.column_filters else "Filtros")
+        self.clear_btn.setVisible(bool(self.column_filters or self.query.text() or self.kind.currentData()))
+        self.filter_info.setText(self.filter_description())
+        self.filter_info.setVisible(bool(self.column_filters))
+        for col, name in enumerate(FILTERS):
+            active = col in self.column_filters
+            self.filter_actions[col].setText(("✓  " if active else "") + name)
+            if col < len(COLUMNS):
+                self.table.horizontalHeaderItem(col).setText(name + ("  ●" if active else "  ▼"))
         self.visible = self.matches(self.kind.currentData(), self.query.text())
         visible = set(self.visible)
         for i in range(len(self.rows)):
