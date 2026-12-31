@@ -11,6 +11,7 @@
   <link rel="apple-touch-icon" href="/static/icon-180.png">
   <link rel="stylesheet" href="/static/app.css?v=reportes-filtros-2">
   <title>SmartPost</title>
+  <link rel="stylesheet" href="/static/operations.css?v=equipo-1">
 </head>
 <body>
   <a href="#mainContent" class="skip-link">Ir al contenido</a>
@@ -21,13 +22,19 @@
       <div class="nav-caption">OPERACIONES</div>
       <nav class="nav-links">
         <button data-step="homeStep" class="nav-button active"><span aria-hidden="true">⌂</span><span>Inicio</span></button>
-        <button data-step="composeStep" class="nav-button"><span aria-hidden="true">↗</span><span>Cambio de estado</span></button>
+        <button data-step="composeStep" class="nav-button"><span aria-hidden="true">↗</span><span>Cambio de estado v2</span></button>
         <button data-step="searchStep" class="nav-button"><span aria-hidden="true">⌕</span><span>Búsqueda de guías</span></button>
         <button data-step="driverMessagesStep" class="nav-button"><span aria-hidden="true">✉</span><span>Mensajes a choferes</span></button>
         <button data-step="denunciasStep" class="nav-button"><span aria-hidden="true">▤</span><span>Denuncias</span></button>
         <button data-step="etiquetasStep" class="nav-button"><span aria-hidden="true">▣</span><span>Creación de etiquetas</span></button>
         <button data-step="reportsStep" class="nav-button"><span aria-hidden="true">▤</span><span>Reportes y Visitas</span></button>
         <button data-step="visitPhotosStep" class="nav-button"><span aria-hidden="true">▧</span><span>Visitas sin foto</span></button>
+        <button data-step="arrivalStep" class="nav-button"><span aria-hidden="true">↪</span><span>Cambio de estado v1</span></button>
+        <button data-step="distributorStep" class="nav-button"><span aria-hidden="true">✆</span><span>Distribuidor</span></button>
+        <button data-step="nightStep" class="nav-button"><span aria-hidden="true">☾</span><span>Reportes nocturnos</span></button>
+        <button data-step="assistantStep" class="nav-button"><span aria-hidden="true">✦</span><span>Asistente IA</span></button>
+        <button data-step="domicilioStep" class="nav-button"><span aria-hidden="true">⌖</span><span>Domicilio incorrecto</span></button>
+        <button data-step="devolucionesStep" class="nav-button"><span aria-hidden="true">↩</span><span>Devoluciones</span></button>
         <button data-step="settingsStep" class="nav-button"><span aria-hidden="true">⚙</span><span>Configuración</span></button>
       </nav>
       <div class="nav-footer"><span class="connection-dot"></span> Acceso privado<span class="nav-footnote">SMARTPOST WEB</span></div>
@@ -58,7 +65,7 @@
           <p>Consultá envíos, generá reportes y gestioná tus pedidos desde un mismo espacio.</p>
           <div class="welcome-note"><span class="connection-dot"></span> Tus procesos siguen trabajando aunque bloquees el celular.</div>
         </section>
-        <div class="section-label"><span>TUS HERRAMIENTAS</span><span>07 MÓDULOS</span></div>
+        <div class="section-label"><span>TUS HERRAMIENTAS</span><span>13 MÓDULOS</span></div>
         <div class="module-grid">
           <button id="openV2Btn" class="module-btn"><span class="module-number">01 / GESTIÓN <span aria-hidden="true">↗</span></span><strong>Cambio de estado v2</strong><span>Actualizá pedidos por rendición de choferes.</span><span class="module-open">Abrir módulo <span aria-hidden="true">→</span></span></button>
           <button id="openSearchBtn" class="module-btn"><span class="module-number">02 / CONSULTAS <span aria-hidden="true">⌕</span></span><strong>Búsqueda de guías</strong><span>Encontrá envíos por guía, remito o guía agente.</span><span class="module-open">Abrir módulo <span aria-hidden="true">→</span></span></button>
@@ -67,10 +74,22 @@
           <button id="openDriverMessagesBtn" class="module-btn"><span class="module-number">05 / MENSAJES <span aria-hidden="true">✉</span></span><strong>Mensajes a choferes</strong><span>Prepará un mensaje y abrilo en WhatsApp.</span><span class="module-open">Abrir módulo <span aria-hidden="true">→</span></span></button>
           <button id="openDenunciasBtn" class="module-btn"><span class="module-number">06 / DENUNCIAS <span aria-hidden="true">▤</span></span><strong>Denuncias</strong><span>Prepará los datos para copiar en la denuncia.</span><span class="module-open">Abrir módulo <span aria-hidden="true">→</span></span></button>
           <button id="openEtiquetasBtn" class="module-btn"><span class="module-number">07 / ETIQUETAS <span aria-hidden="true">▣</span></span><strong>Creación de etiquetas</strong><span>Creá guías y descargá sus etiquetas.</span><span class="module-open">Abrir módulo <span aria-hidden="true">→</span></span></button>
+          <button data-step="arrivalStep" class="module-btn"><span class="module-number">08 / OPERACIÓN</span><strong>Cambio de estado v1</strong><span>Arribo de paquetes para resolver excepciones.</span><span class="module-open">Abrir módulo →</span></button>
+          <button data-step="distributorStep" class="module-btn"><span class="module-number">09 / OPERACIÓN</span><strong>Distribuidor</strong><span>Buscá un chofer y escribile sin cargar una guía.</span><span class="module-open">Abrir módulo →</span></button>
+          <button data-step="nightStep" class="module-btn"><span class="module-number">10 / OPERACIÓN</span><strong>Reportes nocturnos</strong><span>Consultá Clover, revisá los QR y exportá las capturas.</span><span class="module-open">Abrir módulo →</span></button>
+          <button data-step="assistantStep" class="module-btn"><span class="module-number">11 / OPERACIÓN</span><strong>Asistente IA</strong><span>Consultá pedidos, dictá o transcribí una etiqueta.</span><span class="module-open">Abrir módulo →</span></button>
+          <button data-step="domicilioStep" class="module-btn"><span class="module-number">12 / OPERACIÓN</span><strong>Domicilio incorrecto</strong><span>Contactá a clientes y revisá las direcciones pendientes.</span><span class="module-open">Abrir módulo →</span></button>
+          <button data-step="devolucionesStep" class="module-btn"><span class="module-number">13 / OPERACIÓN</span><strong>Devoluciones</strong><span>Seguí los avisos y las devoluciones de todo el equipo.</span><span class="module-open">Abrir módulo →</span></button>
         </div>
         <button class="ghost full" data-step="settingsStep">⚙ Configuración de Epresis</button>
       </div>
 
+      <div id="arrivalStep" data-title="Cambio de estado v1" class="stack hidden ops"><button class="back-link" data-home>← Inicio</button><section class="card" id="arrivalPanel"></section><p role="status" class="ops-status" id="arrivalStatus"></p><div class="stack" id="arrivalResults"></div></div>
+      <div id="distributorStep" data-title="Distribuidor" class="stack hidden ops"><button class="back-link" data-home>← Inicio</button><section class="card" id="distributorPanel"></section><p role="status" class="ops-status" id="distributorStatus"></p><div class="stack" id="distributorResults"></div></div>
+      <div id="nightStep" data-title="Reportes nocturnos" class="stack hidden ops"><button class="back-link" data-home>← Inicio</button><section class="card" id="nightPanel"></section><p role="status" class="ops-status" id="nightStatus"></p><div class="stack" id="nightResults"></div></div>
+      <div id="assistantStep" data-title="Asistente IA" class="stack hidden ops"><button class="back-link" data-home>← Inicio</button><section class="card" id="assistantPanel"></section><p role="status" class="ops-status" id="assistantStatus"></p><div class="stack" id="assistantResults"></div></div>
+      <div id="domicilioStep" data-title="Domicilio incorrecto" class="stack hidden ops"><button class="back-link" data-home>← Inicio</button><section class="card" id="domicilioPanel"></section><p role="status" class="ops-status" id="domicilioStatus"></p><div class="stack" id="domicilioResults"></div></div>
+      <div id="devolucionesStep" data-title="Devoluciones" class="stack hidden ops"><button class="back-link" data-home>← Inicio</button><section class="card" id="devolucionesPanel"></section><p role="status" class="ops-status" id="devolucionesStatus"></p><div class="stack" id="devolucionesResults"></div></div>
       <div id="settingsStep" class="stack hidden">
         <button class="back-link" data-home>← Inicio</button>
         <section class="card stack">
@@ -192,6 +211,7 @@
           <label for="reportsDate">Fecha</label>
           <input id="reportsDate" type="date">
           <button id="generateReportsBtn" class="primary full">Generar reportes</button>
+          <button id="routeOnly" class="secondary full">Same Day en ruta</button>
           <button id="manageSellersBtn" class="secondary full" type="button">Administrar sellers</button>
           <p class="muted small">No se envía nada por WhatsApp. Solo se generan los archivos y los mensajes para copiar.</p>
         </section>
@@ -249,7 +269,8 @@
         </section>
         <section id="driverResults" class="card hidden">
           <label for="driverTemplate">Tipo de mensaje</label>
-          <select id="driverTemplate"><option value="prioridad">Entrega prioritaria</option><option value="entregado">Figura entregado, pero no recibió</option></select>
+          <select id="driverTemplate"><option value="prioridad">Entrega prioritaria</option><option value="entregado">Figura entregado, pero no recibió</option><option value="visita">Visita · cliente en domicilio</option></select>
+          <div class="ops-line"><button class="ghost" id="newTemplate">Crear plantilla</button><button class="ghost" id="editTemplate">Editar</button><button class="ghost" id="deleteTemplate">Borrar</button></div>
           <p class="muted small">Revisá el número y el mensaje. WhatsApp se abre con el texto preparado para que lo envíes vos.</p>
           <div id="driverRows" class="rows"></div>
         </section>
@@ -274,6 +295,7 @@
 
     <div id="toast" class="toast hidden"></div>
   </main>
-  <script src="/static/app.js?v=epresis-v1" defer></script>
+  <script src="/static/app.js?v=equipo-1" defer></script>
+  <script src="/static/operations.js?v=equipo-1" defer></script>
 </body>
 </html>

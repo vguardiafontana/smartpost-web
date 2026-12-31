@@ -26,6 +26,29 @@ class History(StateDB):
                 ON route_incidents(module, guide, delivery, day)
             """)
 
+            self.conn.execute("""CREATE TABLE IF NOT EXISTS route_synced (
+                module TEXT,day TEXT,guide TEXT,version TEXT, PRIMARY KEY(module,day,guide))""")
+
+    def outgoing(self, module):
+        return [dict(r) for r in self.conn.execute("""
+            SELECT r.* FROM route_incidents r LEFT JOIN route_synced s USING(module,day,guide)
+            WHERE r.module=? AND (s.version IS NULL OR s.version!=r.updated)""", (module,))]
+
+    def receive(self, records):
+        # El servidor conserva las confirmaciones y decide qué versión prevalece.
+        with self.conn:
+            for item in records:
+                self.conn.execute("""
+                    INSERT INTO route_incidents(module,day,guide,data,delivery,attempt,sent_at,reference,message,updated)
+                    VALUES(:module,:day,:guide,:data,:delivery,:attempt,:sent_at,:reference,:message,:updated)
+                    ON CONFLICT(module,day,guide) DO UPDATE SET data=excluded.data,delivery=excluded.delivery,
+                    attempt=excluded.attempt,sent_at=excluded.sent_at,reference=excluded.reference,
+                    message=excluded.message,updated=excluded.updated
+                    WHERE route_incidents.delivery!='sent' OR excluded.delivery='sent'
+                """, item)
+                self.conn.execute("INSERT OR REPLACE INTO route_synced VALUES(?,?,?,?)",
+                                  (item["module"], item["day"], item["guide"], item["updated"]))
+
     def read(self, module, start, end):
         result = []
         for entry in self.conn.execute("""
@@ -49,7 +72,7 @@ class History(StateDB):
         return result
 
     def save(self, rows):
-        now = business_now().isoformat(timespec="seconds")
+        now = business_now().isoformat()
         with self.conn:
             for row in rows:
                 data = asdict(row)
@@ -68,14 +91,14 @@ class History(StateDB):
         with self.conn:
             for row in rows:
                 cur = self.conn.execute("""
-                    UPDATE route_incidents SET delivery='sending',attempt=?,message=?
+                    UPDATE route_incidents SET delivery='sending',attempt=?,message=?,updated=?
                     WHERE module=? AND day=? AND guide=? AND delivery IN ('','not_sent')
                     AND NOT EXISTS (
                         SELECT 1 FROM route_incidents AS prior
                         WHERE route_incidents.module=? AND prior.module=route_incidents.module
                           AND prior.guide=route_incidents.guide AND prior.day<>route_incidents.day
                           AND prior.delivery IN ('sent','sending','unconfirmed')
-                    )""", (attempt, message, *row.key, RETURNS))
+                    )""", (attempt, message, business_now().isoformat(), *row.key, RETURNS))
                 if cur.rowcount != 1:
                     raise IncidentError("Hay un envío previo. Actualizá el panel antes de seguir.")
             self.conn.execute("INSERT INTO whatsapp_dispatch_times VALUES(?,?)", (attempt, at))
@@ -83,8 +106,8 @@ class History(StateDB):
     def finish(self, attempt, status, reference):
         sent_at = business_now().isoformat(timespec="seconds") if status == "sent" else None
         with self.conn:
-            self.conn.execute("UPDATE route_incidents SET delivery=?,sent_at=?,reference=? "
-                              "WHERE attempt=? AND delivery='sending'", (status, sent_at, reference, attempt))
+            self.conn.execute("UPDATE route_incidents SET delivery=?,sent_at=?,reference=?,updated=? "
+                              "WHERE attempt=? AND delivery='sending'", (status, sent_at, reference, business_now().isoformat(), attempt))
 
 
 def driver_notices(path, guides):

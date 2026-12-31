@@ -89,6 +89,7 @@ class ReportFilterOptionsBody(BaseModel):
 
 
 class ReportGenerateBody(BaseModel):
+    route_only: bool = False
     date: str = Field(min_length=10, max_length=10)
 
 
@@ -191,6 +192,9 @@ def create_app(
     def require_auth(session: str | None) -> None:
         if not validate_session_token(session, security.session_secret):
             raise HTTPException(status_code=401, detail="Sesión no válida")
+
+    from app.web.operations import register_operations
+    register_operations(app, require_auth, operation_lock)
 
     @app.get("/")
     async def index() -> FileResponse:
@@ -337,6 +341,8 @@ def create_app(
             datetime.strptime(body.date, "%Y-%m-%d")
         except ValueError:
             raise HTTPException(status_code=400, detail="Fecha inválida")
+        if body.route_only:
+            return await asyncio.to_thread(report_manager.create_job, body.date, True)
         return await asyncio.to_thread(report_manager.create_job, body.date)
 
     @app.get("/api/report-jobs/{job_id}")
@@ -505,7 +511,13 @@ def create_app(
                 row["whatsapp_phone"] = ""
                 row["whatsapp_assumed_mobile"] = False
         found = sum(1 for r in rows if not r.get("error"))
+        from app.web.incident_store import IncidentStore
+        try:
+            notices = await asyncio.to_thread(IncidentStore().notices, [r.get("guia") for r in rows])
+        except Exception:
+            notices = None
         return {
+            "notices": notices,
             "count": len(identifiers),
             "found": found,
             "errors": len(rows) - found,

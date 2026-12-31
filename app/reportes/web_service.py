@@ -172,14 +172,16 @@ def _process_batch_portable(cfg: dict, run: RunContext, raw_files: list[Path], e
     return result
 
 
-def generate_reports_and_visits(selected_date: datetime, progress: Callable[[str, int, int], None] | None = None, requested_at: datetime | None = None) -> dict[str, Any]:
-    return asyncio.run(_generate_reports_and_visits(selected_date, progress, requested_at))
+def generate_reports_and_visits(selected_date: datetime, progress: Callable[[str, int, int], None] | None = None, requested_at: datetime | None = None, route_only=False) -> dict[str, Any]:
+    return asyncio.run(_generate_reports_and_visits(selected_date, progress, requested_at, route_only))
 
 
-async def _generate_reports_and_visits(selected_date, progress=None, requested_at=None):
+async def _generate_reports_and_visits(selected_date, progress=None, requested_at=None, route_only=False):
     from app.web.report_sellers import apply_report_sellers, filter_options
     cfg = apply_report_sellers(load_config())
     options = filter_options(cfg)
+    if route_only:
+        options = dict(visitas=False,sameday=True,custom=[])
     global_cfg = {**cfg, 'visitas': {**(cfg.get('visitas') or {}), 'enabled': True}}
     run_id = selected_date.strftime("web_reportes_%Y%m%d_") + datetime.now().strftime("%H%M%S_%f")
     work_dir = resolve_path(cfg, "work") / run_id
@@ -192,7 +194,7 @@ async def _generate_reports_and_visits(selected_date, progress=None, requested_a
     session = ReportSession(cfg, logger)
     try:
         if progress: progress("Descargando reportes de Epresis…", 1, 4)
-        results = await download_all(cfg, run, state, logger, visible=False, session=session)
+        results = {} if route_only else await download_all(cfg, run, state, logger, visible=False, session=session)
         errors = {s: r.error for s, r in results.items() if r.status == "error"}
         downloaded = {s: r for s, r in results.items() if r.status == "downloaded"}
         no_data = sorted(s for s, r in results.items() if r.status == "no_data")
@@ -224,7 +226,7 @@ async def _generate_reports_and_visits(selected_date, progress=None, requested_a
         await session.close()
 
         if progress: progress("Generando archivos de clientes…", 2, 4)
-        processed = _process_batch_portable(cfg, run, raw_files, set(downloaded), logger)
+        processed = {} if route_only else _process_batch_portable(cfg, run, raw_files, set(downloaded), logger)
         if processed.get("blocked"):
             reasons = "; ".join(f"{x.get('seller')}: {x.get('reason')}" for x in processed["blocked"][:10])
             raise RuntimeError("Hay reportes bloqueados: " + reasons)
@@ -267,7 +269,8 @@ async def _generate_reports_and_visits(selected_date, progress=None, requested_a
                 filter_no_data.append(item['name'])
 
         if progress: progress("Preparando descarga conjunta…", 4, 4)
-        bundle = resolve_path(cfg, "reports") / run.date_ddmmyyyy / f"SMARTPOST REPORTES Y VISITAS {run.date_short}.zip"
+        prefix = "SAMEDAY EN RUTA" if route_only else "SMARTPOST REPORTES Y VISITAS"
+        bundle = resolve_path(cfg, "reports") / run.date_ddmmyyyy / f"{prefix} {run.date_short}.zip"
         bundle.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             for item in artifacts:

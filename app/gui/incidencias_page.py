@@ -7,7 +7,7 @@ from threading import Event
 from PySide6.QtCore import QDate, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QComboBox, QDateEdit, QDialog, QGridLayout, QHBoxLayout, QHeaderView,
+    QAbstractItemView, QApplication, QComboBox, QDateEdit, QDialog, QGridLayout, QHBoxLayout, QHeaderView, QInputDialog,
     QLabel, QLineEdit, QMenu, QPlainTextEdit, QPushButton, QScrollArea,
     QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
@@ -62,7 +62,7 @@ class ReturnCloseout(QDialog):
         period = f"{start:%d/%m/%Y}" if start == end else f"{start:%d/%m/%Y} al {end:%d/%m/%Y}"
         header.addWidget(QLabel(period))
         layout.addLayout(header)
-        hint = QLabel("Tocá una cifra para ver las guías. El seguimiento se basa en los avisos confirmados en esta PC.")
+        hint = QLabel("Tocá una cifra para ver las guías. El seguimiento incluye los avisos confirmados por el equipo.")
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
@@ -184,6 +184,8 @@ class IncidentTask(QThread):
         self.start_day, self.end_day = start, end
         self.message, self.tracking = message, tracking
         self.closeout = closeout
+        self.pin = None
+        self.sync_only = False
         self.result = None
         self.error = ""
         self.stop = Event()
@@ -192,7 +194,7 @@ class IncidentTask(QThread):
         try:
             self.result = asyncio.run(service.run(
                 self.module, self.start_day, self.end_day, self.progress.emit, self.stop.is_set,
-                message=self.message, tracking_only=self.tracking))
+                message=self.message, tracking_only=self.tracking, pin=self.pin, sync_only=self.sync_only))
         except IncidentError as exc:
             self.error = str(exc)
         except Exception:
@@ -222,6 +224,8 @@ class IncidenciasPage(QScrollArea):
         title.setStyleSheet("font-size:22px;font-weight:700;")
         heading.addWidget(title)
         heading.addStretch()
+        self.link_team = button("Vincular equipo", self.link)
+        heading.addWidget(self.link_team)
         self.stop = button("Detener pendientes", self.stop_batch)
         self.stop.hide()
         heading.addWidget(self.stop)
@@ -367,8 +371,9 @@ class IncidenciasPage(QScrollArea):
 
     def showEvent(self, event):
         super().showEvent(event)
-        if not self.address:
-            self.timer.start()
+        if not self.task and service.team_configured():
+            self.start(sync_only=True)
+        self.timer.start()
 
     def hideEvent(self, event):
         self.timer.stop()
@@ -437,11 +442,18 @@ class IncidenciasPage(QScrollArea):
         self.populate()
         self.validate()
 
-    def track(self):
-        if self.isVisible() and not self.task and self.has_history:
-            self.start(tracking=True)
+    def link(self):
+        pin, ok = QInputDialog.getText(self, "Vincular equipo",
+            "Ingresá el PIN de SmartPost Web. Se compartirá el historial de ambos módulos con el equipo.",
+            QLineEdit.Password)
+        if ok and pin.strip():
+            self.start(pin=pin.strip(), sync_only=True)
 
-    def start(self, checked=False, *, send=False, tracking=False, closeout=False):
+    def track(self):
+        if self.isVisible() and not self.task and service.team_configured():
+            self.start(tracking=True, sync_only=self.address or not self.has_history)
+
+    def start(self, checked=False, *, send=False, tracking=False, closeout=False, pin=None, sync_only=False):
         if self.task:
             return
         start, end = self.dates()
@@ -457,6 +469,8 @@ class IncidenciasPage(QScrollArea):
                                  tracking, closeout=closeout)
         if not self.address:
             self.closeout.setEnabled(False)
+        self.task.pin, self.task.sync_only = pin, sync_only
+        self.link_team.setEnabled(False)
         self.task.progress.connect(self.notice.setText)
         self.task.finished.connect(self.finished)
         for control in (self.since, self.until, self.refresh, self.today, self.send):
@@ -464,7 +478,7 @@ class IncidenciasPage(QScrollArea):
         self.top.setEnabled(not send)
         self.stop.setVisible(send)
         self.stop.setEnabled(True)
-        self.notice.setText("Conectando con Epresis…")
+        self.notice.setText("Sincronizando con el equipo…" if sync_only else "Conectando con Epresis…")
         self.task.start()
 
     def stop_batch(self):
@@ -476,6 +490,7 @@ class IncidenciasPage(QScrollArea):
     def finished(self):
         task, self.task = self.task, None
         task.deleteLater()
+        self.link_team.setEnabled(True)
         if not self.address:
             self.closeout.setEnabled(True)
         self.stop.hide()

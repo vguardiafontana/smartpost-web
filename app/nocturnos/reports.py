@@ -20,7 +20,7 @@ from app.delivery.baileys_engine import WhatsAppError
 from app.delivery.documents import enviar_documento
 from app.delivery.gateway import operacion
 from app.nocturnos.export21 import dashboard, export_report
-from app.nocturnos.service import ALL, NightError
+from app.nocturnos.service import ALL, NightError, web_exports
 from app.nocturnos.zones import capture_zones
 
 SERVICES = {"flex":"FLEX", "ecommerce":"Same Day", "ecommerce2448":"24-48", ALL:"Todos"}
@@ -214,7 +214,7 @@ async def download_clients(start, end, service, *, captures=None):
         book = load_workbook(BytesIO((await download.path()).read_bytes()))
         sheet = _verify_clients(book, data, service, download.suggested_filename)
         style_grid(sheet, total=True)
-        folder = user_path("output/nocturnos") / start.isoformat() / business_now().strftime("%H%M%S-%f")
+        folder = (web_exports.get() or user_path("output/nocturnos")) / start.isoformat() / business_now().strftime("%H%M%S-%f")
         folder.mkdir(parents=True)
         path = folder / f"Reporte 23 - {SERVICES[service]} - {start} al {end}.xlsx"
         route_columns = [c.column for c in sheet[1] if normalize_text(c.value).startswith("EN RUTA")]

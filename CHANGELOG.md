@@ -6,8 +6,11 @@ Los cambios relevantes de SmartPost se documentan aquí. Desktop utiliza una ver
 
 ### Últimas mejoras
 
+- Domicilio incorrecto y Devoluciones comparten estadísticas entre la web y los equipos vinculados. Cada guía queda reservada mientras se gestiona el aviso.
+- SmartPost Web incorpora Distribuidor, Arribo de paquetes, Reportes nocturnos y el Asistente. Los mensajes se preparan para abrirlos en WhatsApp y los reportes se pueden descargar o compartir.
+
 - Devoluciones conserva los avisos confirmados por guía entre días, incluye seller y dirección en cada pedido y deja de contar las guías que pasan a otros estados.
-- Al consultar pedidos, podés ver el mensaje original, el chofer y la fecha de los avisos anteriores guardados en esta PC.
+- Al consultar pedidos, podés ver el mensaje original, el chofer y la fecha de los avisos anteriores sincronizados con el equipo.
 
 - Las tablas de escritorio permiten copiar celdas sueltas con Ctrl, rangos con Shift y todos los datos visibles con Ctrl+A y Ctrl+C.
 - El cierre de Devoluciones cuenta cada guía una vez por período y separa los avisos confirmados, los paquetes pendientes y las devoluciones registradas en Epresis. Cada cifra abre sus guías y el resumen se puede copiar directamente.

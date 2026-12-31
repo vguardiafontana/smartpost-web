@@ -1,4 +1,5 @@
 """Cliente optativo de Groq. Sin herramientas, historial, reintentos ni acceso a Epresis."""
+from contextvars import ContextVar
 import base64
 import io
 import json
@@ -13,9 +14,18 @@ VAULT = "SmartPost.IA"
 MODEL = "qwen/qwen3.8-27b"
 
 
+web_keys = ContextVar("web_keys", default=None)
+
+
+def provider_key(provider):
+    if web_keys.get() is not None:
+        return web_keys.get().get(provider)
+    return keyring.get_password(VAULT, provider)
+
+
 def configured(provider="groq"):
     try:
-        return bool(keyring.get_password(VAULT, provider))
+        return bool(provider_key(provider))
     except Exception:
         return False
 
@@ -36,7 +46,7 @@ class Unavailable(ValueError):
 
 
 def post(path, data, mime, provider="groq"):
-    key = keyring.get_password(VAULT, provider)
+    key = provider_key(provider)
     if not key:
         raise ValueError("Configurá la clave de API en esta PC.")
     if provider == "groq":

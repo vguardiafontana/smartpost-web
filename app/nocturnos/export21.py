@@ -13,7 +13,7 @@ from playwright.async_api import async_playwright
 from app.core.dates import business_now
 from app.core.runtime_paths import chromium_options, user_path
 from app.core.utils import normalize_text
-from app.nocturnos.service import VAULT, NightError, clover
+from app.nocturnos.service import VAULT, NightError, clover, web_clover, web_exports
 
 
 def format_report(raw):
@@ -47,8 +47,11 @@ def format_report(raw):
 
 @asynccontextmanager
 async def dashboard():
-    email = keyring.get_password(VAULT, "cuenta")
-    password = email and keyring.get_password(VAULT, email)
+    if web_clover.get() is not None:
+        email, password = web_clover.get()
+    else:
+        email = keyring.get_password(VAULT, "cuenta")
+        password = email and keyring.get_password(VAULT, email)
     if not password:
         raise NightError("Vinculá Clover BI para exportar el reporte.")
     async with async_playwright() as p:
@@ -144,7 +147,7 @@ async def export_report(start, end, service, session):
     day, raw = await download_report(start)
     formatted = format_report(raw)
     await verify()
-    folder = user_path("output/nocturnos") / day / business_now().strftime("%H%M%S-%f")
+    folder = (web_exports.get() or user_path("output/nocturnos")) / day / business_now().strftime("%H%M%S-%f")
     folder.mkdir(parents=True)
     path = folder / f"Reporte 21 FLEX - Efectividad por zona - {day}.xlsx"
     path.write_bytes(formatted)

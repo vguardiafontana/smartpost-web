@@ -1,3 +1,4 @@
+from contextvars import ContextVar
 import base64
 import io
 import json
@@ -19,6 +20,8 @@ from app.etiquetas.service import url_etiquetas
 
 LOG = logging.getLogger("SmartPost.Nocturnos")
 VAULT = "SmartPost.CloverBI"
+web_clover = ContextVar("web_clover", default=None)
+web_exports = ContextVar("web_exports", default=None)
 DOOR, ROUTE, POD = 204, 70, 39
 STATES = {DOOR: "En la puerta", ROUTE: "En ruta", POD: "POD · Entregada"}
 FLEX, ECOM, UNKNOWN = "Flex", "Ecommerce", "Sin verificar"
@@ -31,7 +34,9 @@ class NightError(RuntimeError):
 async def clover(start, end, service, credentials=None, *, session=None):
     if end < start:
         raise NightError("Revisá el rango de fechas de Clover.")
-    if credentials:
+    if web_clover.get() is not None:
+        email, password = web_clover.get()
+    elif credentials:
         email, password = credentials
     else:
         email = keyring.get_password(VAULT, "cuenta")

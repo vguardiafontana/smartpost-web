@@ -13,6 +13,11 @@ from app.descarga.session import report_session
 
 from .epresis import LOG, refresh, guide_rows, update_status, driver_key, buyer_form_phone
 from .history import History
+from .team import Team, saved_pin
+
+
+def team_configured():
+    return bool(saved_pin())
 from .model import DEFAULTS, RETURNS, IncidentError, batches, render, variables
 
 
@@ -69,7 +74,7 @@ async def recheck(api, rows, page=None):
     return ready
 
 
-async def dispatch(cfg, db, wa, api, module, candidates, text, progress, stopped, page=None):
+async def dispatch(cfg, db, wa, api, module, candidates, text, progress, stopped, page=None, team=None):
     count = 0
     for index, (group, _) in enumerate(candidates, 1):
         if stopped():
@@ -99,6 +104,10 @@ async def dispatch(cfg, db, wa, api, module, candidates, text, progress, stopped
 
         def reserve():
             nonlocal marked
+            if team:
+                today = operation_date()
+                team.sync(db, module, today, today, reserve=dict(
+                    attempt=attempt, guides=[r.guide for r in ready], message=message, phone=ready[0].phone))
             db.reserve(ready, attempt, message, time.time())
             marked = True
             recordar_despacho(db)
@@ -114,13 +123,15 @@ async def dispatch(cfg, db, wa, api, module, candidates, text, progress, stopped
             raise IncidentError("El envío no se inició. Revisá la conexión de Baileys.")
         status = result.estado if result.estado in ("sent", "not_sent") else "unconfirmed"
         db.finish(attempt, status, result.referencia)
+        if team:
+            team.sync(db, module, operation_date(), operation_date())
         if status != "sent":
             raise IncidentError(result.detalle or "Se interrumpió el lote. Revisá WhatsApp.")
         count += 1
     return f"Mensajes confirmados por Baileys: {count}. Revisá el detalle por guía."
 
 
-async def run(module, start, end, progress, stopped, *, message=None, tracking_only=False):
+async def run(module, start, end, progress, stopped, *, message=None, tracking_only=False, pin=None, sync_only=False):
     today = operation_date()
     if start > end or end > today:
         raise IncidentError("Elegí un rango válido que termine como máximo hoy.")
@@ -130,10 +141,20 @@ async def run(module, start, end, progress, stopped, *, message=None, tracking_o
         variables(module, message)
     cfg = load_config()
     with closing(history(cfg)) as db:
+        team = Team(pin)
+        team.sync(db, module, start, end)
+        if pin:
+            from .model import ADDRESS
+            team.sync(db, ADDRESS if module == RETURNS else RETURNS, start, end)
+            team.remember()
+        if sync_only:
+            return Panel(db.read(module, start, end), {}, "Historial sincronizado con el equipo.")
         async with report_session(cfg, LOG, False) as browser:
             rows, images = await refresh(browser, db, module, start, end, progress,
                                          tracking_only=tracking_only)
-            info = "Consulta actualizada. No se enviaron mensajes."
+            team.sync(db, module, start, end)
+            rows = db.read(module, start, end)
+            info = "Consulta sincronizada con el equipo. No se enviaron mensajes."
             if message is not None:
                 candidates = list(batches(module, rows, message))
                 db.save(rows)
@@ -145,7 +166,7 @@ async def run(module, start, end, progress, stopped, *, message=None, tracking_o
                     try:
                         async with operacion(cfg, motor="baileys") as wa:
                             info = await dispatch(cfg, db, wa, await browser.guides(), module,
-                                                  candidates, message, progress, stopped, browser.page)
+                                                  candidates, message, progress, stopped, browser.page, team)
                     except (WhatsAppError, IncidentError) as error:
                         info = f"Lote detenido. {error}"
                     except Exception:

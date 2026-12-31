@@ -9,9 +9,9 @@ async function api(path,options={}){
   return data;
 }
 function toast(msg){$('toast').textContent=msg;$('toast').classList.remove('hidden');setTimeout(()=>$('toast').classList.add('hidden'),2600)}
-function showLogin(){resetEpresis();$('workspaceNav').classList.add('hidden');document.body.classList.remove('authenticated');$('loginView').classList.remove('hidden');$('appView').classList.add('hidden');$('logoutBtn').classList.add('hidden');$('pageTitle').textContent='SmartPost'}
+function showLogin(){window.resetOperations?.();resetEpresis();$('workspaceNav').classList.add('hidden');document.body.classList.remove('authenticated');$('loginView').classList.remove('hidden');$('appView').classList.add('hidden');$('logoutBtn').classList.add('hidden');$('pageTitle').textContent='SmartPost'}
 function showApp(){$('workspaceNav').classList.remove('hidden');document.body.classList.add('authenticated');$('loginView').classList.add('hidden');$('appView').classList.remove('hidden');$('logoutBtn').classList.remove('hidden')}
-function step(name){document.querySelectorAll('[data-step]').forEach(b=>{const active=b.dataset.step===name||(name==='jobStep'&&b.dataset.step==='composeStep');b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});['homeStep','composeStep','jobStep','searchStep','reportsStep','visitPhotosStep','driverMessagesStep','denunciasStep','etiquetasStep','settingsStep'].forEach(id=>$(id).classList.toggle('hidden',id!==name));$('pageTitle').textContent=name==='composeStep'||name==='jobStep'?'Cambio de estado v2':name==='searchStep'?'Búsqueda de guías':name==='reportsStep'?'Reportes y Visitas':name==='visitPhotosStep'?'Visitas sin foto':name==='driverMessagesStep'?'Mensajes a choferes':name==='denunciasStep'?'Denuncias':name==='etiquetasStep'?'Creación de etiquetas':name==='settingsStep'?'Configuración':'SmartPost';if(name==='settingsStep')loadEpresis();else if(typeof resetEpresis==='function')resetEpresis()}
+function step(name){document.querySelectorAll('[data-step]').forEach(b=>{const active=b.dataset.step===name||(name==='jobStep'&&b.dataset.step==='composeStep');b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});['homeStep','composeStep','jobStep','searchStep','reportsStep','visitPhotosStep','driverMessagesStep','denunciasStep','etiquetasStep','settingsStep',...Array.from(document.querySelectorAll('.ops[data-title]'),el=>el.id)].forEach(id=>$(id).classList.toggle('hidden',id!==name));$('pageTitle').textContent=name==='composeStep'||name==='jobStep'?'Cambio de estado v2':name==='searchStep'?'Búsqueda de guías':name==='reportsStep'?'Reportes y Visitas':name==='visitPhotosStep'?'Visitas sin foto':name==='driverMessagesStep'?'Mensajes a choferes':name==='denunciasStep'?'Denuncias':name==='etiquetasStep'?'Creación de etiquetas':name==='settingsStep'?'Configuración':'SmartPost';if($(name)?.dataset.title)$('pageTitle').textContent=$(name).dataset.title;window.showOperations?.(name);if(name==='settingsStep')loadEpresis();else if(typeof resetEpresis==='function')resetEpresis()}
 function esc(v){return String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]))}
 function safeUrl(v){const s=String(v||'');return /^https:\/\//i.test(s)?s:''}
 
@@ -259,6 +259,17 @@ function searchRow(r){
   ].filter(([,v])=>String(v||'').trim());
   return `<div class="row"><div class="row-top"><strong>${esc(r.guia||r.entrada||'Envío')}</strong><span class="badge ok">Encontrado</span></div><div class="detail-grid">${parts.map(([k,v])=>`<div><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join('')}</div><div class="row-actions">${guide?`<a class="link-btn" target="_blank" rel="noopener" href="${esc(guide)}">Abrir guía</a>`:''}${dist?`<a class="link-btn secondary-link" target="_blank" rel="noopener" href="${esc(dist)}">Distribuidor</a>`:''}</div></div>`
 }
+function showNotices(container,items){
+  const box=$(container);
+  box.querySelector('.prior-notice')?.remove();
+  if(items===undefined||items?.length===0)return;
+  const notice=document.createElement('div');
+  notice.className='prior-notice';
+  if(items===null)notice.textContent='No pude verificar los avisos previos de Devoluciones.';
+  else notice.innerHTML='<details><summary>Ya se avisó al distribuidor · '+items.map(r=>esc(r.guide)).join(', ')+'</summary>'+
+    items.map(r=>'<p style="white-space:pre-wrap">'+esc([r.guide,r.driver,r.sent_at].filter(Boolean).join(' · ')+'\n'+r.message)+'</p>').join('')+'</details>';
+  box.prepend(notice);
+}
 function renderSearchRows(){
   const rows=[...lastSearchRows];
   if(searchPhotoSortMode){
@@ -279,7 +290,7 @@ let driverRows=[];
 function driverMessage(row,template){
   const fields=['guia','cliente','servicio','destinatario','domicilio','localidad','provincia','codigo_postal','estado'].map(k=>String(row[k]||'').trim()).filter(Boolean);
   const driver=[row.distribuidor_dni,row.distribuidor_nombre||row.distribuidor_raw].filter(Boolean).join(' - ');if(driver)fields.push(driver);
-  const ending=template==='entregado'?'Figura como entregado y el cliente no recibió. A quien entregaron?':'*Entregar con prioridad*';
+  const ending=window.driverEnding?.(template) || (template==='visita'?'El cliente indica que hubo una visita y estuvo todo el día en el domicilio y no lo llamaron. ¿Qué pasó con el pedido?':template==='entregado'?'Figura como entregado y el cliente no recibió. A quien entregaron?':'*Entregar con prioridad*');
   return `Buenas, te hablamos de smartpost por el pedido ${row.entrada||row.guia||''}\n${fields.join(' · ')}\n${ending}`;
 }
 function updateDriverLink(card){
@@ -313,12 +324,12 @@ $('driverTemplate').addEventListener('change',()=>{
 $('driverSearchBtn').addEventListener('click',async()=>{
   const text=$('driverSearchInput').value.trim();if(!text)return toast('Pegá al menos una guía, remito o guía agente.');
   const btn=$('driverSearchBtn');btn.disabled=true;btn.textContent='Buscando…';$('driverResults').classList.add('hidden');
-  try{const data=await api('/api/search-guides',{method:'POST',body:JSON.stringify({text})});driverRows=data.rows;renderDriverRows();$('driverResults').classList.remove('hidden')}catch(err){toast(err.message)}finally{btn.disabled=false;btn.textContent='Buscar pedidos'}
+  try{const data=await api('/api/search-guides',{method:'POST',body:JSON.stringify({text})});driverRows=data.rows;renderDriverRows();showNotices("driverResults",data.notices);$('driverResults').classList.remove('hidden')}catch(err){toast(err.message)}finally{btn.disabled=false;btn.textContent='Buscar pedidos'}
 });
 $('searchBtn').addEventListener('click',async()=>{
   const text=$('searchInput').value.trim();if(!text)return toast('Pegá al menos una guía, remito o guía agente.');
   $('searchBtn').disabled=true;$('searchBtn').textContent='Buscando…';$('searchResultsCard').classList.add('hidden');
-  try{const d=await api('/api/search-guides',{method:'POST',body:JSON.stringify({text})});$('searchSummary').innerHTML=`<strong>${d.found}</strong> encontrado(s) · <strong>${d.errors}</strong> sin resolver/error(es)`;lastSearchRows=d.rows.map((r,i)=>({...r,_searchIndex:i}));searchPhotoSortMode=0;renderSearchRows();$('searchResultsCard').classList.remove('hidden')}catch(err){toast(err.message)}finally{$('searchBtn').disabled=false;$('searchBtn').textContent='Buscar'}
+  try{const d=await api('/api/search-guides',{method:'POST',body:JSON.stringify({text})});$('searchSummary').innerHTML=`<strong>${d.found}</strong> encontrado(s) · <strong>${d.errors}</strong> sin resolver/error(es)`;showNotices("searchResultsCard",d.notices);lastSearchRows=d.rows.map((r,i)=>({...r,_searchIndex:i}));searchPhotoSortMode=0;renderSearchRows();$('searchResultsCard').classList.remove('hidden')}catch(err){toast(err.message)}finally{$('searchBtn').disabled=false;$('searchBtn').textContent='Buscar'}
 });
 
 
@@ -339,11 +350,13 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshDef
 window.addEventListener('focus',refreshDefaultDates);
 setInterval(refreshDefaultDates,60000);
 
-$('generateReportsBtn').addEventListener('click',async()=>{
+$('routeOnly').addEventListener('click',()=>startReports(true));
+$('generateReportsBtn').addEventListener('click',()=>startReports(false));
+async function startReports(routeOnly){
   const date=$('reportsDate').value;if(!date)return toast('Elegí una fecha.');
   $('generateReportsBtn').disabled=true;$('generateReportsBtn').textContent='Iniciando…';
-  try{const job=await api('/api/report-jobs',{method:'POST',body:JSON.stringify({date})});currentReportJobId=job.id;localStorage.setItem('smartpost_last_report_job',job.id);$('reportsProgressCard').classList.remove('hidden');$('reportsResultsCard').classList.add('hidden');pollReportJob(job.id)}catch(err){toast(err.message)}finally{$('generateReportsBtn').disabled=false;$('generateReportsBtn').textContent='Generar reportes'}
-});
+  try{const job=await api('/api/report-jobs',{method:'POST',body:JSON.stringify(routeOnly?{date,route_only:true}:{date})});currentReportJobId=job.id;localStorage.setItem('smartpost_last_report_job',job.id);$('reportsProgressCard').classList.remove('hidden');$('reportsResultsCard').classList.add('hidden');pollReportJob(job.id)}catch(err){toast(err.message)}finally{$('generateReportsBtn').disabled=false;$('generateReportsBtn').textContent='Generar reportes'}
+}
 function reportArtifactRow(job,a){
   if(a.kind==='all')return `<div class="row report-all"><div class="row-top"><strong>Todos juntos</strong><span class="badge ok">ZIP</span></div><div class="row-actions"><a class="link-btn download-big" href="/api/report-jobs/${job.id}/artifacts/${a.id}">Descargar todo</a></div></div>`;
   const isVisits=a.kind==='visitas';
