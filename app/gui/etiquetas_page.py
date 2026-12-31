@@ -10,8 +10,9 @@ from urllib.parse import urlsplit
 from PySide6.QtCore import QObject, QThread, Signal, Slot, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QTextEdit, QPushButton,
-                               QTableWidget, QTableWidgetItem, QHeaderView, QMessageBox)
+                               QTableWidgetItem, QHeaderView, QMessageBox)
 
+from app.gui.copyable import CopyableTableWidget
 from app.cambio_estado.service import extract_identifiers
 from app.core.config import load_config
 from app.core.runtime_paths import data_root
@@ -79,10 +80,10 @@ class EtiquetasPage(QWidget):
         self.search = QPushButton('Buscar pedidos'); self.search.clicked.connect(self.buscar); actions.addWidget(self.search)
         self.open_folder = QPushButton('Abrir carpeta de etiquetas'); self.open_folder.clicked.connect(self.abrir_carpeta); actions.addWidget(self.open_folder)
         actions.addStretch(); search_layout.addLayout(actions); panels.addWidget(search_panel)
-        self.table = QTableWidget(0, len(self.COLUMNS))
+        self.table = CopyableTableWidget(0, len(self.COLUMNS))
         self.table.setHorizontalHeaderLabels([label for _, label in self.COLUMNS])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        self.table.setHorizontalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
+        self.table.setHorizontalScrollMode(CopyableTableWidget.ScrollMode.ScrollPerPixel)
         panels.addWidget(self.table); panels.setSizes([150, 450])
         self.status = QLabel('Buscá un pedido para comenzar.'); self.status.setWordWrap(True); layout.addWidget(self.status)
         self.links = QLabel()

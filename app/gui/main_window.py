@@ -10,10 +10,11 @@ from PySide6.QtGui import QColor, QBrush, QDesktopServices, QIcon
 from PySide6.QtWidgets import (
     QDialog, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QDateEdit,
     QPushButton, QTextEdit, QProgressBar, QGroupBox, QGridLayout,
-    QTableWidget, QTableWidgetItem, QHeaderView, QMessageBox, QStackedWidget,
+    QTableWidgetItem, QHeaderView, QMessageBox, QStackedWidget,
     QFrame, QSizePolicy, QScrollArea, QApplication
 )
 
+from app.gui.copyable import CopyableTableWidget
 from app.gui.date_defaults import follow_business_date
 from app.gui.splitters import panel_splitter
 from app.core.config import load_config, resolve_path, report_seller_configs
@@ -33,6 +34,8 @@ from app.gui.mensajes_choferes_page import DriverMessagesPage
 from app.gui.distribuidor_page import DistribuidorPage
 from app.gui.etiquetas_page import EtiquetasPage
 from app.gui.nocturnos_page import NocturnosPage
+from app.gui.incidencias_page import IncidenciasPage
+from app.incidencias.model import ADDRESS, RETURNS
 
 
 class UpdateSignals(QObject):
@@ -223,17 +226,30 @@ class MainWindow(QMainWindow):
         label = QLabel("TU ESPACIO DE TRABAJO"); label.setObjectName("eyebrow"); side.addWidget(label)
         side.addSpacing(12)
         sidebar.setStyleSheet("QPushButton#navButton {padding: 7px 12px;}")
+        nav_scroll = QScrollArea()
+        nav_scroll.setWidgetResizable(True)
+        nav_scroll.setFrameShape(QFrame.NoFrame)
+        nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        nav_scroll.setStyleSheet("QScrollArea, QWidget#navList { background:transparent; } QScrollBar:vertical {width:6px;}")
+        nav_list = QWidget()
+        nav_list.setObjectName("navList")
+        nav_layout = QVBoxLayout(nav_list)
+        nav_layout.setContentsMargins(0, 0, 0, 0)
+        nav_layout.setSpacing(4)
+        nav_scroll.setWidget(nav_list)
+        side.addWidget(nav_scroll, 1)
         self.nav_buttons = {}
         for key, text in (("home_page", "Inicio"), ("cambio_estado_v2_page", "Cambio de estado v2"),
                           ("cambio_estado_page", "Cambio de estado v1"), ("reports_page", "Reportes y Visitas"),
                           ("denuncias_page", "Denuncias"), ("busqueda_guias_page", "Búsqueda de guías"),
                           ("visitas_fotos_page", "Visitas sin foto"), ("mensajes_choferes_page", "Mensajes a choferes"),
                           ("distribuidor_page", "Distribuidor"), ("etiquetas_page", "Creación de etiquetas"),
-                          ("nocturnos_page", "Reportes nocturnos"), ("ia_page", "Asistente IA")):
+                          ("nocturnos_page", "Reportes nocturnos"), ("ia_page", "Asistente IA"),
+                          ("domicilio_page", "Domicilio incorrecto"), ("devoluciones_page", "Devoluciones")):
             button = QPushButton(text); button.setObjectName("navButton"); button.setCheckable(True)
             button.clicked.connect(lambda checked=False, key=key: self._navigate(key))
-            self.nav_buttons[key] = button; side.addWidget(button)
-        side.addStretch()
+            self.nav_buttons[key] = button; nav_layout.addWidget(button)
+        nav_layout.addStretch()
         from app.core.desktop_update import installed_version
         version = installed_version()
         foot = QLabel(f"SMARTPOST DESKTOP\nVersión {version}" if version else "SMARTPOST DESKTOP\nVersión de desarrollo")
@@ -285,6 +301,11 @@ class MainWindow(QMainWindow):
         self.ia_page = IAPage(self._assistant_action)
         self.ia_page.back_requested.connect(lambda: self.stack.setCurrentWidget(self.home_page))
         self.stack.addWidget(self.ia_page)
+        self.domicilio_page = IncidenciasPage(ADDRESS)
+        self.devoluciones_page = IncidenciasPage(RETURNS)
+        for page in (self.domicilio_page, self.devoluciones_page):
+            page.back_requested.connect(lambda: self.stack.setCurrentWidget(self.home_page))
+            self.stack.addWidget(page)
         self.stack.currentChanged.connect(self._sync_navigation)
         self._sync_navigation()
         self.statusBar().showMessage("Listo")
@@ -347,6 +368,8 @@ class MainWindow(QMainWindow):
             ("09", "Cambio de estado v1", "Actualizá pedidos desde Arribo de paquetes.", "cambio_estado_page"),
             ("10", "Reportes nocturnos", "Consultá Clover BI y separá los QR Flex y Ecommerce de Epresis.", "nocturnos_page"),
             ("11", "Asistente IA", "Escribí o dictá tu pedido y revisá el resumen antes de confirmar.", "ia_page"),
+            ("12", "Domicilio incorrecto", "Pedí la dirección correcta al cliente o escaneá el QR Flex si falta el teléfono.", "domicilio_page"),
+            ("13", "Devoluciones", "Avisá a los distribuidores y seguí los paquetes hasta su devolución.", "devoluciones_page"),
         )
         for index, (number, title, body, target) in enumerate(modules):
             card = self._module_card(title, body, "Abrir módulo", number)
@@ -396,7 +419,7 @@ class MainWindow(QMainWindow):
         self.logs=QTextEdit(); self.logs.setReadOnly(True); self.logs.setLineWrapMode(QTextEdit.NoWrap); self.logs.setStyleSheet("font-family:Consolas,monospace;font-size:11px;")
         lv.addWidget(self.logs); body.addWidget(logs_box)
         summary_box=QGroupBox("Resumen por seller"); sv=QVBoxLayout(summary_box)
-        self.summary=QTableWidget(0,4); self.summary.setHorizontalHeaderLabels(["Seller","Epresis","Reporte","WhatsApp"])
+        self.summary=CopyableTableWidget(0,4); self.summary.setHorizontalHeaderLabels(["Seller","Epresis","Reporte","WhatsApp"])
         self.summary.horizontalHeader().setSectionResizeMode(0,QHeaderView.Stretch)
         for c in (1,2,3): self.summary.horizontalHeader().setSectionResizeMode(c,QHeaderView.ResizeToContents)
         self.summary.verticalHeader().setVisible(False); sv.addWidget(self.summary); body.addWidget(summary_box); body.setSizes([400, 600]); root.addWidget(body,1)

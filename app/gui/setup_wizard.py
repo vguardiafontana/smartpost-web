@@ -3,9 +3,10 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QWizard, QWizardPage, QVBoxLayout, QLabel, QFormLayout, QLineEdit,
-    QTableWidget, QTableWidgetItem, QHeaderView, QMessageBox
+    QTableWidgetItem, QHeaderView, QMessageBox
 )
 
+from app.gui.copyable import CopyableTableWidget
 from app.core.config import load_config, save_config
 from app.descarga.credentials import get_credentials, save_credentials
 
@@ -37,13 +38,13 @@ class InitialSetupWizard(QWizard):
         sellers = QWizardPage(); sellers.setTitle("Grupos de WhatsApp")
         sl = QVBoxLayout(sellers)
         sl.addWidget(QLabel("Indicá el nombre exacto del grupo de WhatsApp para cada seller. Podés completar o corregir esto más tarde."))
-        self.table = QTableWidget(len(self.cfg["sellers"]), 2)
+        self.table = CopyableTableWidget(len(self.cfg["sellers"]), 2)
         self.table.setHorizontalHeaderLabels(["Seller", "Grupo de WhatsApp"])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.table.verticalHeader().setVisible(False)
         for row, s in enumerate(self.cfg["sellers"]):
-            item = QTableWidgetItem(str(s["seller"])); item.setFlags(Qt.ItemIsEnabled)
+            item = QTableWidgetItem(str(s["seller"])); item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
             self.table.setItem(row, 0, item)
             self.table.setItem(row, 1, QTableWidgetItem(str(s.get("whatsapp_group", ""))))
         sl.addWidget(self.table)

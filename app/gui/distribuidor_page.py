@@ -4,7 +4,8 @@ import threading
 import uuid
 
 from PySide6.QtCore import QObject, Signal, Slot
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QComboBox, QTextEdit
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTextEdit
+from app.gui.copyable import CopyableResultCombo
 from app.core.config import load_config
 from app.gui.mensajes_choferes_page import SendWorker
 from app.mensajes_choferes.distribuidores import buscar_distribuidores
@@ -47,9 +48,9 @@ class DistribuidorPage(QWidget):
         self.search_button = QPushButton('Buscar distribuidor'); self.search_button.setProperty('primary', True)
         self.search_button.clicked.connect(self.search); layout.addWidget(self.search_button)
         layout.addWidget(QLabel('Distribuidor encontrado'))
-        self.results = QComboBox(); self.results.currentIndexChanged.connect(self.selected); layout.addWidget(self.results)
+        self.results = CopyableResultCombo(); self.results.currentIndexChanged.connect(self.selected); layout.addWidget(self.results)
         layout.addWidget(QLabel('Origen del número'))
-        self.phone_choice = QComboBox(); self.phone_choice.currentIndexChanged.connect(self.phone_choice_changed)
+        self.phone_choice = CopyableResultCombo(); self.phone_choice.currentIndexChanged.connect(self.phone_choice_changed)
         layout.addWidget(self.phone_choice)
         layout.addWidget(QLabel('Teléfono del distribuidor'))
         self.phone = QLineEdit(); self.phone.setPlaceholderText('Ingresá o corregí el número')

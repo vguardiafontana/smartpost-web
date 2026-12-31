@@ -2,10 +2,18 @@
 
 Los cambios relevantes de SmartPost se documentan aquí. Desktop utiliza una versión base de tres componentes y un número de compilación adicional. El detalle de las versiones anteriores se conserva en [GitHub Releases](https://github.com/vguardiafontana/smartpost-web/releases).
 
-## 3.1.0 — 2026-12-28
+## 3.1.0 — 2026-12-30
 
 ### Últimas mejoras
 
+- Devoluciones conserva los avisos confirmados por guía entre días, incluye seller y dirección en cada pedido y deja de contar las guías que pasan a otros estados.
+- Al consultar pedidos, podés ver el mensaje original, el chofer y la fecha de los avisos anteriores guardados en esta PC.
+
+- Las tablas de escritorio permiten copiar celdas sueltas con Ctrl, rangos con Shift y todos los datos visibles con Ctrl+A y Ctrl+C.
+- El cierre de Devoluciones cuenta cada guía una vez por período y separa los avisos confirmados, los paquetes pendientes y las devoluciones registradas en Epresis. Cada cifra abre sus guías y el resumen se puede copiar directamente.
+
+- Domicilio incorrecto consulta las incidencias del día, prepara avisos para clientes y muestra el QR Flex cuando falta el teléfono.
+- Devoluciones agrupa los avisos por distribuidor y permite seguir en Epresis las cancelaciones, los rechazos y las segundas visitas. Ambos módulos incluyen mensajes editables e historial por fecha.
 - Reportes nocturnos permite combinar filtros por columna. El visor de QR, la copia de guías y los cambios masivos respetan la selección visible.
 
 - La web permite verificar y guardar el acceso a Epresis desde Configuración. La contraseña queda cifrada y se usa en los próximos inicios de sesión del servidor.

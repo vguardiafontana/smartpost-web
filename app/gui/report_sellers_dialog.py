@@ -1,8 +1,9 @@
 """ABM de sellers en Reportes Desktop."""
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QFormLayout,
-    QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QPushButton,
-    QLineEdit, QCheckBox, QLabel, QMessageBox, QDialogButtonBox, QWidget, QComboBox, QListWidget, QListWidgetItem)
+    QTableWidgetItem, QHeaderView, QAbstractItemView, QPushButton,
+    QLineEdit, QCheckBox, QLabel, QMessageBox, QDialogButtonBox, QWidget, QComboBox, QListWidgetItem)
 from PySide6.QtCore import Qt
+from app.gui.copyable import CheckDelegate, CopyableListWidget, CopyableTableWidget
 from app.reportes import desktop_sellers
 from app.reportes.filter_reports import SERVICES, desktop_options, save_desktop
 from app.cambio_estado.states import STATES
@@ -24,7 +25,9 @@ class FilterEditor(QDialog):
         self.service.setCurrentIndex(max(0, self.service.findData(self.data.get('service', ''))))
         form.addRow('Servicio', self.service)
         layout.addWidget(QLabel('Estados incluidos (elegí uno o más)'))
-        self.states = QListWidget(); layout.addWidget(self.states)
+        self.states = CopyableListWidget()
+        self.states.setItemDelegate(CheckDelegate(self.states))
+        layout.addWidget(self.states)
         for ident, label in STATES:
             item = QListWidgetItem(label); item.setData(Qt.UserRole, ident)
             item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
@@ -84,13 +87,13 @@ class ReportSellersDialog(QDialog):
         self.sameday_enabled = QCheckBox('Habilitar botón SAMEDAY EN RUTA'); self.sameday_enabled.setChecked(options['sameday'])
         switches = QHBoxLayout(); switches.addWidget(self.visits_enabled); switches.addWidget(self.sameday_enabled); switches.addStretch(); layout.addLayout(switches)
         self.custom = options.get('custom', [])
-        self.filter_list = QListWidget(); self.filter_list.setMaximumHeight(105); layout.addWidget(QLabel('Reportes por filtro')); layout.addWidget(self.filter_list)
+        self.filter_list = CopyableListWidget(); self.filter_list.setMaximumHeight(105); layout.addWidget(QLabel('Reportes por filtro')); layout.addWidget(self.filter_list)
         filter_actions = QHBoxLayout(); layout.addLayout(filter_actions)
         for text, slot in [('+ Agregar filtro', self._add_filter), ('Editar filtro', self._edit_filter), ('Eliminar filtro', self._delete_filter)]:
             button = QPushButton(text); button.clicked.connect(slot); filter_actions.addWidget(button)
         save_options = QPushButton('Guardar opciones de reportes'); save_options.clicked.connect(self._save_filters); filter_actions.addWidget(save_options)
-        self.table = QTableWidget(0, 5); self.table.setHorizontalHeaderLabels(['Seller', 'Cliente en Precis', 'Días', 'Grupo WhatsApp', 'Estado'])
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows); self.table.setSelectionMode(QAbstractItemView.SingleSelection); self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table = CopyableTableWidget(0, 5); self.table.setHorizontalHeaderLabels(['Seller', 'Cliente en Precis', 'Días', 'Grupo WhatsApp', 'Estado'])
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch); layout.addWidget(self.table)
         actions = QHBoxLayout(); layout.addLayout(actions)
         for text, slot in [('+ Agregar seller', self._add), ('Editar', self._edit), ('Eliminar', self._delete)]:

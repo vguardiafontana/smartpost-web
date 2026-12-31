@@ -10,11 +10,12 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QDate, QThread, Signal, QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget,
+    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QTableWidgetItem, QHeaderView, QGroupBox, QFormLayout, QLineEdit,
     QDateEdit, QComboBox, QTextEdit, QMessageBox, QCheckBox, QScrollArea, QSizePolicy, QFileDialog
 )
 
+from app.gui.copyable import CopyableTableWidget
 from app.gui.date_defaults import follow_business_date
 from app.gui.splitters import panel_splitter
 from app.core.config import load_config, resolve_path
@@ -112,14 +113,13 @@ class DenunciasPage(QWidget):
 
         resolved_box = QGroupBox("Pedidos encontrados en Epresis")
         rv = QVBoxLayout(resolved_box)
-        self.table = QTableWidget(0, 6)
+        self.table = CopyableTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(["Ingresado", "Guía", "Seller", "Remito", "Guía Agente", "Dirección / localidad"])
         for col in range(5):
             self.table.horizontalHeader().setSectionResizeMode(col, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.Stretch)
         self.table.verticalHeader().setVisible(False)
-        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setEditTriggers(CopyableTableWidget.NoEditTriggers)
         rv.addWidget(self.table)
         panels.addWidget(resolved_box)
 

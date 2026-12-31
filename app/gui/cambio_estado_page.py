@@ -3,9 +3,10 @@ from __future__ import annotations
 from PySide6.QtCore import Signal, QThread
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTextEdit, QGroupBox,
-    QComboBox, QTableWidget, QTableWidgetItem, QHeaderView, QMessageBox
+    QComboBox, QTableWidgetItem, QHeaderView, QMessageBox
 )
 
+from app.gui.copyable import CopyableTableWidget
 from app.cambio_estado.states import STATES
 from app.cambio_estado.service import extract_identifiers
 from app.gui.error_dialog import ErrorDialog
@@ -65,12 +66,12 @@ class CambioEstadoPage(QWidget):
         rv = QVBoxLayout(result_box)
         self.summary_label = QLabel("Todavía no se ejecutó ningún cambio.")
         self.summary_label.setWordWrap(True); rv.addWidget(self.summary_label)
-        self.table = QTableWidget(0, 8)
+        self.table = CopyableTableWidget(0, 8)
         self.table.setHorizontalHeaderLabels([
             "Entrada", "Tipo", "Guía", "Remito", "Guía Agente", "Estado anterior", "Seller", "Resultado"
         ])
         self.table.verticalHeader().setVisible(False)
-        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.setEditTriggers(CopyableTableWidget.NoEditTriggers)
         for c in (0,1,2,3,4,5,7): self.table.horizontalHeader().setSectionResizeMode(c, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(6, QHeaderView.Stretch)
         rv.addWidget(self.table); panels.addWidget(result_box)

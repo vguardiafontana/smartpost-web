@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QApplication, QDialog, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QListWidget, QComboBox, QPlainTextEdit
+from PySide6.QtWidgets import QApplication, QDialog, QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QComboBox, QPlainTextEdit
 
+from app.gui.copyable import CopyableListWidget
 from app.denuncias.history import downloaded_reports
 
 
@@ -15,7 +16,7 @@ class DenunciasHistoryDialog(QDialog):
         self.entries = downloaded_reports(folder)
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Elegí una denuncia para abrir el PDF o copiar el mensaje de cada seller."))
-        self.files = QListWidget()
+        self.files = CopyableListWidget()
         for entry in self.entries:
             self.files.addItem(entry["filename"])
         layout.addWidget(self.files)

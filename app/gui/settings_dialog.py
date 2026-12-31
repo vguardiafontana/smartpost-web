@@ -3,10 +3,11 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QTabWidget, QWidget, QFormLayout,
-    QLineEdit, QTextEdit, QTableWidget, QTableWidgetItem, QHeaderView,
+    QLineEdit, QTextEdit, QTableWidgetItem, QHeaderView,
     QCheckBox, QPushButton, QMessageBox, QLabel, QSpinBox, QComboBox, QFileDialog
 )
 
+from app.gui.copyable import CheckDelegate, CopyableTableWidget
 from app.core.config import load_config, save_config
 from app.descarga.credentials import get_credentials, save_credentials
 
@@ -109,7 +110,7 @@ class SettingsDialog(QDialog):
 
         vv.addWidget(QLabel("Estados incluidos en VISITAS:"))
         states = visits_cfg.get("estados") or []
-        self.visits_states = QTableWidget(len(states), 2)
+        self.visits_states = CopyableTableWidget(len(states), 2)
         self.visits_states.setHorizontalHeaderLabels(["ID", "Nombre"])
         self.visits_states.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.visits_states.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
@@ -149,7 +150,7 @@ class SettingsDialog(QDialog):
         self.den_plural = QTextEdit(str(dcfg.get("seller_message_plural", ""))); self.den_plural.setMaximumHeight(110); dv.addWidget(self.den_plural)
         dv.addWidget(QLabel("Grupos adicionales para sellers que no participan de Reportes:"))
         extra_groups = dcfg.get("seller_groups") or []
-        self.den_groups = QTableWidget(len(extra_groups), 2)
+        self.den_groups = CopyableTableWidget(len(extra_groups), 2)
         self.den_groups.setHorizontalHeaderLabels(["Seller", "Grupo de WhatsApp"])
         self.den_groups.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.den_groups.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
@@ -171,17 +172,18 @@ class SettingsDialog(QDialog):
 
         # Sellers
         sw = QWidget(); sv = QVBoxLayout(sw)
-        self.table = QTableWidget(len(self.cfg["sellers"]), 3)
+        self.table = CopyableTableWidget(len(self.cfg["sellers"]), 3)
+        self.table.setItemDelegateForColumn(0, CheckDelegate(self.table))
         self.table.setHorizontalHeaderLabels(["Activo", "Seller", "Grupo de WhatsApp"])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         self.table.verticalHeader().setVisible(False)
         for row, seller in enumerate(self.cfg["sellers"]):
-            active = QTableWidgetItem(); active.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable)
+            active = QTableWidgetItem(); active.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable)
             active.setCheckState(Qt.Checked if seller.get("enabled", True) else Qt.Unchecked)
             self.table.setItem(row, 0, active)
-            name = QTableWidgetItem(str(seller["seller"])); name.setFlags(Qt.ItemIsEnabled)
+            name = QTableWidgetItem(str(seller["seller"])); name.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
             self.table.setItem(row, 1, name)
             self.table.setItem(row, 2, QTableWidgetItem(str(seller.get("whatsapp_group", ""))))
         sv.addWidget(self.table)

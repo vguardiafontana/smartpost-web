@@ -112,6 +112,8 @@ def test_desktop_modules_navigation_icon_and_silent_launch(tmp_path, monkeypatch
     from PySide6.QtWidgets import QApplication, QPushButton
     from app.core.config import load_config, save_config
     from app.gui.main_window import MainWindow
+    # El test recorre el menú sin iniciar consultas reales a Clover al pasar por Nocturnos.
+    monkeypatch.setattr("app.gui.nocturnos_page.NocturnosPage.poll", lambda self: None)
     cfg = load_config(); cfg['app']['first_run_complete'] = True; save_config(cfg)
     app = QApplication.instance() or QApplication([])
     window = MainWindow(); window.show(); app.processEvents()
@@ -121,7 +123,7 @@ def test_desktop_modules_navigation_icon_and_silent_launch(tmp_path, monkeypatch
     assert window.cambio_estado_v2_page.date_edit.calendarPopup()
     assert {'home_page', 'cambio_estado_page', 'cambio_estado_v2_page', 'reports_page', 'denuncias_page',
             'busqueda_guias_page', 'visitas_fotos_page', 'mensajes_choferes_page',
-            'distribuidor_page', 'etiquetas_page'} <= set(window.nav_buttons)
+            'distribuidor_page', 'etiquetas_page', 'domicilio_page', 'devoluciones_page'} <= set(window.nav_buttons)
     for name, button in window.nav_buttons.items():
         button.click(); app.processEvents()
         assert window.stack.currentWidget() is getattr(window, name)

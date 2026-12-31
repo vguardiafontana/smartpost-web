@@ -7,13 +7,15 @@ import threading
 import traceback
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QTextEdit, QLineEdit, QComboBox, QListWidget, QMessageBox, QInputDialog, QToolButton, QMenu, QTableWidgetItem, QHeaderView, QAbstractItemView)
+    QTextEdit, QLineEdit, QComboBox, QMessageBox, QInputDialog, QToolButton, QMenu, QTableWidgetItem, QHeaderView, QAbstractItemView)
 from PySide6.QtCore import Qt
+from app.gui.driver_notices import DriverNotices
+from app.gui.copyable import CopyableListWidget, CopyableResultCombo, CopyableTableWidget
 from app.cambio_estado.service import extract_identifiers
 from app.core.config import load_config, resolve_path
 from app.core.state import StateDB
 from app.gui.workers import BusquedaGuiasWorker
-from app.gui.busqueda_guias_page import BusquedaGuiasPage, CopyableTableWidget
+from app.gui.busqueda_guias_page import BusquedaGuiasPage
 from app.gui.message_templates_dialog import MessageTemplatesDialog
 from app.gui.splitters import panel_splitter
 from app.mensajes_choferes.service import ensure_visit_template, initial_templates, prepare, send_batch
@@ -68,6 +70,8 @@ class DriverMessagesPage(QWidget):
         self.status = QLabel('Ingresá un pedido para comenzar.')
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
+        self.notices = DriverNotices()
+        layout.addWidget(self.notices)
         panels = panel_splitter(); layout.addWidget(panels, 1)
         orders_panel = QWidget(); orders_layout = QVBoxLayout(orders_panel)
         orders_layout.setContentsMargins(0, 0, 0, 0)
@@ -78,7 +82,6 @@ class DriverMessagesPage(QWidget):
         self.orders = CopyableTableWidget(0, len(self.columns))
         self.orders.setHorizontalHeaderLabels([label for _, label, _ in self.columns])
         self.orders.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.orders.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.orders.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.orders.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.orders.verticalHeader().setVisible(False)
@@ -88,7 +91,7 @@ class DriverMessagesPage(QWidget):
         orders_layout.addWidget(self.orders, 1)
         phone_row = QHBoxLayout()
         phone_row.addWidget(QLabel('WhatsApp del chofer:'))
-        self.phone_choice = QComboBox()
+        self.phone_choice = CopyableResultCombo()
         self.phone_choice.currentIndexChanged.connect(self.phone_choice_changed)
         phone_row.addWidget(self.phone_choice, 1)
         self.driver_phone = QLineEdit()
@@ -98,7 +101,7 @@ class DriverMessagesPage(QWidget):
         phone_row.addWidget(self.driver_phone, 1)
         orders_layout.addLayout(phone_row)
         self.orders.itemSelectionChanged.connect(self.order_selected)
-        self.list = QListWidget()
+        self.list = CopyableListWidget()
         self.list.setMaximumHeight(105)
         self.list.currentRowChanged.connect(self.select_draft)
         self.list.hide()
@@ -135,6 +138,7 @@ class DriverMessagesPage(QWidget):
         self.current = -1; self.drafts = []; self.list.clear(); self.preview.clear()
         self._message_edits = {}
         self.orders.setRowCount(0)
+        self.notices.refresh([])
         self.driver_phone.clear()
         self.driver_phone.setEnabled(False)
         self.search.setEnabled(False); self.status.setText('Buscando pedidos…')
@@ -149,6 +153,7 @@ class DriverMessagesPage(QWidget):
     def search_done(self, ok, rows, detail):
         if not ok: self.status.setText('No se pudo realizar la búsqueda.'); QMessageBox.warning(self, 'Error', detail); return
         self.rows = list(rows)
+        self.notices.refresh([row.get("guia") for row in self.rows if not row.get("error")])
         self.orders.setRowCount(len(self.rows))
         for row_index, row in enumerate(self.rows):
             for column_index, (key, _, _) in enumerate(self.columns):
@@ -322,6 +327,7 @@ class DriverMessagesPage(QWidget):
             self._send_results.append((item.get('chofer', ''), status, reason))
 
     def send_done(self, ok, detail):
+        self.notices.refresh([row.get("guia") for row in self.rows if not row.get("error")])
         self.thread = None
         self.search.setEnabled(True)
         self.templates.setEnabled(True)

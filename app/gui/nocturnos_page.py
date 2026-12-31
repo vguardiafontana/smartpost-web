@@ -1,6 +1,7 @@
 import asyncio
 from collections import Counter
 from dataclasses import replace
+from app.gui.copyable import CheckDelegate, CopyableListWidget, CopyableTableWidget
 from app.core.utils import normalize_text
 from functools import partial
 
@@ -9,7 +10,7 @@ from PySide6.QtGui import QDesktopServices, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFormLayout,
     QGroupBox, QHBoxLayout, QMenu, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea,
-    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QSizePolicy, QListWidget, QListWidgetItem,
+    QTableWidgetItem, QVBoxLayout, QWidget, QSizePolicy, QListWidgetItem,
 )
 
 from app.core.dates import operation_date
@@ -107,10 +108,10 @@ def field_values(row):
             row.day.strftime("%d/%m/%Y") if row.day else "")
 
 
-class FilterList(QListWidget):
+class FilterList(CopyableListWidget):
     def mousePressEvent(self, event):
         item = self.itemAt(event.position().toPoint())
-        if item is not None and event.button() == Qt.LeftButton:
+        if item is not None and event.button() == Qt.LeftButton and not event.modifiers() & (Qt.ControlModifier | Qt.ShiftModifier):
             self.setCurrentItem(item)
             item.setCheckState(Qt.Unchecked if item.checkState() == Qt.Checked else Qt.Checked)
             event.accept()
@@ -118,7 +119,7 @@ class FilterList(QListWidget):
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event):
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.LeftButton and not event.modifiers() & (Qt.ControlModifier | Qt.ShiftModifier):
             event.accept()
             return
         super().mouseReleaseEvent(event)
@@ -138,9 +139,9 @@ class ColumnFilter(QDialog):
         self.search.setClearButtonEnabled(True)
         layout.addWidget(self.search)
         self.listing = FilterList()
+        self.listing.setItemDelegate(CheckDelegate(self.listing))
         self.listing.setStyleSheet("QListWidget {background:#252735; border:1px solid #393b50; border-radius:8px}"
                                    "QListWidget::item {padding:6px} QListWidget::item:hover {background:#35364a}")
-        self.listing.setSelectionMode(QListWidget.NoSelection)
         layout.addWidget(self.listing, 1)
         for value in sorted(counts.keys() | self.values, key=normalize_text):
             label = value or "Sin dato"
@@ -403,14 +404,13 @@ class NocturnosPage(QScrollArea):
         self.summary = QLabel()
         line(layout, self.summary, self.clear_btn)
         layout.addWidget(self.filter_info)
-        self.table = QTableWidget(0, len(COLUMNS))
+        self.table = CopyableTableWidget(0, len(COLUMNS))
         self.table.setHorizontalHeaderLabels(COLUMNS)
         header = self.table.horizontalHeader()
         header.setSectionsClickable(True)
         header.sectionClicked.connect(self.open_filter)
         header.setToolTip("Tocá el título de una columna para filtrar")
-        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setEditTriggers(CopyableTableWidget.NoEditTriggers)
         self.table.verticalHeader().hide()
         self.table.verticalHeader().setDefaultSectionSize(43)
         self.table.horizontalHeader().setStretchLastSection(True)

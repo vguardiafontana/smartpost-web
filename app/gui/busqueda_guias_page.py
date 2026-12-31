@@ -9,12 +9,14 @@ import threading
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, Signal, QThread, QUrl
-from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeySequence
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTextEdit,
-    QMessageBox, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView
+    QMessageBox, QTableWidgetItem, QHeaderView, QAbstractItemView
 )
 
+from app.gui.driver_notices import DriverNotices
+from app.gui.copyable import CopyableTableWidget
 from app.busqueda_guias.service import extract_identifiers
 from app.gui.error_dialog import ErrorDialog
 from app.gui.splitters import panel_splitter
@@ -54,28 +56,6 @@ class ChatWindow:
 
         await abrir_sesion_chat_legacy(load_config(), self.pending)
 
-
-
-class CopyableTableWidget(QTableWidget):
-    """Tabla de sólo lectura que permite copiar una o varias celdas con Ctrl+C."""
-
-    def keyPressEvent(self, event):
-        if event.matches(QKeySequence.Copy):
-            indexes = sorted(self.selectedIndexes(), key=lambda i: (i.row(), i.column()))
-            if not indexes:
-                return
-            rows = {}
-            for index in indexes:
-                rows.setdefault(index.row(), {})[index.column()] = index.data() or ""
-            lines = []
-            for row_idx in sorted(rows):
-                cols = rows[row_idx]
-                start = min(cols)
-                end = max(cols)
-                lines.append("\t".join(str(cols.get(c, "")) for c in range(start, end + 1)))
-            QGuiApplication.clipboard().setText("\n".join(lines))
-            return
-        super().keyPressEvent(event)
 
 
 class BusquedaGuiasPage(QWidget):
@@ -150,12 +130,12 @@ class BusquedaGuiasPage(QWidget):
         controls.addWidget(self.summary)
         controls.addStretch(1)
         search_layout.addLayout(controls)
+        self.notices = DriverNotices()
+        search_layout.addWidget(self.notices)
         panels.addWidget(search_panel)
 
         self.table = CopyableTableWidget(0, len(self.COLUMNS))
         self.table.setHorizontalHeaderLabels([label for _, label, _ in self.COLUMNS])
-        self.table.setSelectionBehavior(QAbstractItemView.SelectItems)
-        self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
         self.table.setWordWrap(False)
@@ -175,6 +155,7 @@ class BusquedaGuiasPage(QWidget):
         self.search_btn.setText("Buscando…" if busy else "BUSCAR")
 
     def _clear_results(self):
+        self.notices.refresh([])
         self.table.setSortingEnabled(False)
         self.table.setRowCount(0)
         self.table.setSortingEnabled(True)
@@ -219,6 +200,7 @@ class BusquedaGuiasPage(QWidget):
         self.summary.setText(f"{found} envío(s) encontrado(s) · {errors} sin resolver/error(es).{note}")
 
     def _render_rows(self, rows):
+        self.notices.refresh([row.get("guia") for row in rows if not row.get("error")])
         self.table.setSortingEnabled(False)
         self.table.setRowCount(len(rows))
         for r, row in enumerate(rows):
@@ -229,6 +211,7 @@ class BusquedaGuiasPage(QWidget):
                 if key == "__action__":
                     btn = QPushButton("Abrir guía")
                     url = str(row.get("show_url") or "")
+                    btn.setProperty("copyValue", url)
                     btn.setEnabled(bool(url))
                     btn.clicked.connect(lambda checked=False, u=url: self._open_in_chrome(u))
                     self.table.setCellWidget(r, c, btn)

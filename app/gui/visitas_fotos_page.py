@@ -6,8 +6,10 @@ import logging
 from PySide6.QtCore import QObject, Signal, Slot, QThread
 from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QAbstractItemView
 
+from app.gui.driver_notices import DriverNotices
+from app.gui.copyable import CopyableTableWidget
 from app.core.config import load_config
-from app.gui.busqueda_guias_page import BusquedaGuiasPage, CopyableTableWidget
+from app.gui.busqueda_guias_page import BusquedaGuiasPage
 from app.visitas.fotos import search_visit_photos
 
 
@@ -65,6 +67,8 @@ class VisitasFotosPage(BusquedaGuiasPage):
         self.summary = QLabel('Listo para consultar.')
         self.summary.setWordWrap(True)
         root.addWidget(self.summary)
+        self.notices = DriverNotices()
+        root.addWidget(self.notices)
         self.table = CopyableTableWidget(0, len(self.COLUMNS))
         self.table.setHorizontalHeaderLabels([c[1] for c in self.COLUMNS])
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)

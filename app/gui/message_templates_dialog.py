@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import uuid
-from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, QListWidget,
+from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
     QLineEdit, QTextEdit, QPushButton, QMessageBox)
+from app.gui.copyable import CopyableListWidget
 from app.mensajes_choferes.service import VARIABLES, initial_templates, save_templates, validate_template, render
 
 
@@ -15,7 +16,7 @@ class MessageTemplatesDialog(QDialog):
         self.templates = initial_templates(cfg)
         self.index = -1
         layout = QVBoxLayout(self)
-        self.list = QListWidget()
+        self.list = CopyableListWidget()
         self.list.currentRowChanged.connect(self.select)
         layout.addWidget(self.list)
         controls = QHBoxLayout()
